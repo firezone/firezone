@@ -168,7 +168,7 @@ defmodule PortalWeb.EmailOTPControllerTest do
         conn =
           post(conn, ~p"/#{account.id}/sign_in/email_otp/#{provider.id}", %{
             "email" => %{"email" => actor.email}
-        })
+          })
 
         assert flash(conn, :error) == nil
         assert_received {:email, email}
@@ -182,6 +182,7 @@ defmodule PortalWeb.EmailOTPControllerTest do
 
       assert flash(rate_limited_conn, :error) ==
                "You're attempting to do that too quickly. Wait a few minutes and try again."
+
       refute_received {:email, _}
 
       for _ <- 1..3 do
@@ -200,6 +201,7 @@ defmodule PortalWeb.EmailOTPControllerTest do
 
       assert rate_limited_conn.status == unknown_email_conn.status
       assert flash(rate_limited_conn, :error) == flash(unknown_email_conn, :error)
+
       assert redirected_to(rate_limited_conn) =~
                ~p"/#{account.id}/sign_in/email_otp/#{provider.id}"
 
@@ -224,7 +226,11 @@ defmodule PortalWeb.EmailOTPControllerTest do
 
       [local, domain] = String.split(actor.email, "@")
 
-      for email <- [actor.email, String.upcase(actor.email), local <> "@" <> String.upcase(domain)] do
+      for email <- [
+            actor.email,
+            String.upcase(actor.email),
+            local <> "@" <> String.upcase(domain)
+          ] do
         conn =
           post(conn, ~p"/#{account.id}/sign_in/email_otp/#{provider.id}", %{
             "email" => %{"email" => email}
@@ -579,7 +585,7 @@ defmodule PortalWeb.EmailOTPControllerTest do
         )
 
       # Initiate sign-in to get a valid cookie and passcode
-      conn =
+      sign_in_conn =
         post(conn, ~p"/#{account.id}/sign_in/email_otp/#{provider.id}", %{
           "email" => %{"email" => actor.email}
         })
@@ -588,19 +594,22 @@ defmodule PortalWeb.EmailOTPControllerTest do
       assert_received {:email, email}
       code = extract_code_from_email(email)
 
-      # First verification should succeed
-      conn =
-        conn
+      verify = fn ->
+        sign_in_conn
         |> recycle_with_cookie()
         |> post(~p"/#{account.id}/sign_in/email_otp/#{provider.id}/verify", %{
           "secret" => code
         })
+      end
 
-      # Should redirect to portal (browser context) - goes to sites page
-      assert redirected_to(conn) =~ "/sites"
+      assert redirected_to(verify.()) =~ "/sites"
 
-      # The cookie should have been deleted after successful verification
-      assert get_cookie(conn) == nil
+      # The same cookie and code again, as an attacker who captured both would send
+      conn = verify.()
+
+      assert redirected_to(conn) =~ ~p"/#{account.id}"
+      refute redirected_to(conn) =~ "/sites"
+      assert flash(conn, :error) =~ "The sign in code is invalid or expired."
     end
 
     test "rejects portal sign-in when provider context is clients_only", %{
@@ -635,7 +644,9 @@ defmodule PortalWeb.EmailOTPControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects GUI client sign-in when provider context is portal_only", %{
@@ -676,7 +687,9 @@ defmodule PortalWeb.EmailOTPControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects headless client sign-in when provider context is portal_only", %{
@@ -715,7 +728,9 @@ defmodule PortalWeb.EmailOTPControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects verification when its context differs from the initiated sign-in", %{
@@ -749,7 +764,9 @@ defmodule PortalWeb.EmailOTPControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "successfully authenticates admin user in browser context", %{
@@ -867,6 +884,70 @@ defmodule PortalWeb.EmailOTPControllerTest do
 
       # Email OTP cookie should be cleared
       assert get_cookie(conn) == nil
+    end
+
+    test "a gui-client sign-in with a nonce hash gives a token that needs the nonce", %{
+      conn: conn,
+      account: account,
+      provider: provider
+    } do
+      actor = actor_fixture(account: account, allow_email_otp_sign_in: true)
+      nonce_hash = Portal.Crypto.hash(:sha256, "test-nonce")
+      params = %{"as" => "gui-client", "state" => "test-state", "nonce_hash" => nonce_hash}
+
+      conn =
+        post(
+          conn,
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}",
+          Map.put(params, "email", %{"email" => actor.email})
+        )
+
+      assert_received {:email, email}
+      code = extract_code_from_email(email)
+
+      conn =
+        conn
+        |> recycle_with_cookie()
+        |> post(
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}/verify",
+          Map.put(params, "secret", code)
+        )
+
+      fragment = client_auth_fragment(conn)
+      context = Portal.SubjectFixtures.build_context(type: :client)
+
+      assert {:ok, _token} = Portal.Authentication.use_token("test-nonce" <> fragment, context)
+      assert {:error, :invalid_token} = Portal.Authentication.use_token(fragment, context)
+    end
+
+    test "rejects a gui-client sign-in without a nonce", %{
+      conn: conn,
+      account: account,
+      provider: provider
+    } do
+      actor = actor_fixture(account: account, allow_email_otp_sign_in: true)
+      params = %{"as" => "gui-client", "state" => "test-state"}
+
+      conn =
+        post(
+          conn,
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}",
+          Map.put(params, "email", %{"email" => actor.email})
+        )
+
+      assert_received {:email, email}
+      code = extract_code_from_email(email)
+
+      conn =
+        conn
+        |> recycle_with_cookie()
+        |> post(
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}/verify",
+          Map.put(params, "secret", code)
+        )
+
+      refute conn.status == 200 and conn.resp_body =~ "client_redirect"
+      refute Repo.exists?(Portal.DeviceToken)
     end
 
     test "successfully authenticates admin user in gui-client context", %{
@@ -1322,6 +1403,91 @@ defmodule PortalWeb.EmailOTPControllerTest do
 
       assert redirected_to(conn) =~ ~p"/#{account.id}/sign_in/email_otp/#{provider.id}"
       assert flash(conn, :error) =~ "invalid or expired"
+    end
+  end
+
+  describe "verify/2 to confirm a sensitive change" do
+    setup %{account: account, provider: provider, conn: conn} do
+      actor =
+        actor_fixture(
+          type: :account_admin_user,
+          account: account,
+          allow_email_otp_sign_in: true
+        )
+
+      conn = authorize_conn_with_provider(conn, actor, provider)
+      [previous_session] = Portal.Repo.all(Portal.PortalSession)
+
+      %{actor: actor, conn: conn, previous_session: previous_session}
+    end
+
+    test "replaces the session and returns to the change", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      actor: actor,
+      previous_session: previous_session
+    } do
+      params = %{"as" => "reauth", "redirect_to" => ~p"/#{account}/settings/dns/edit"}
+
+      conn =
+        post(
+          conn,
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}",
+          Map.put(params, "email", %{"email" => actor.email})
+        )
+
+      assert_received {:email, email}
+
+      conn =
+        conn
+        |> recycle_with_cookie()
+        |> post(
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}/verify",
+          Map.put(params, "secret", extract_code_from_email(email))
+        )
+
+      assert redirected_to(conn) == params["redirect_to"]
+      assert [session] = Portal.Repo.all(Portal.PortalSession)
+      assert session.id != previous_session.id
+      assert session.actor_id == actor.id
+    end
+
+    test "refuses another admin", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      previous_session: previous_session
+    } do
+      other =
+        actor_fixture(
+          type: :account_admin_user,
+          account: account,
+          allow_email_otp_sign_in: true
+        )
+
+      params = %{"as" => "reauth", "redirect_to" => ~p"/#{account}/settings/dns/edit"}
+
+      conn =
+        post(
+          conn,
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}",
+          Map.put(params, "email", %{"email" => other.email})
+        )
+
+      assert_received {:email, email}
+
+      conn =
+        conn
+        |> recycle_with_cookie()
+        |> post(
+          ~p"/#{account.id}/sign_in/email_otp/#{provider.id}/verify",
+          Map.put(params, "secret", extract_code_from_email(email))
+        )
+
+      assert redirected_to(conn) == ~p"/#{account.id}/sign_in?#{params}"
+      assert flash(conn, :error) == PortalWeb.Reauthentication.actor_mismatch_message()
+      assert Portal.Repo.all(Portal.PortalSession) == [previous_session]
     end
   end
 

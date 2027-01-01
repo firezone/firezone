@@ -61,8 +61,7 @@ defmodule Portal.IruFixtures do
       filevault_enabled: Map.get(attrs, :filevault_enabled, true),
       sip_enabled: Map.get(attrs, :sip_enabled),
       firewall_enabled: Map.get(attrs, :firewall_enabled),
-      synced_at:
-        Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
+      synced_at: Map.get(attrs, :synced_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
     }
 
     %Portal.Iru.Device{}

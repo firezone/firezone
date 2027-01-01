@@ -20,7 +20,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use drop_events_whose_message_contains::DropEventsWhoseMessageContains;
-use sentry_tracing::EventFilter;
+#[cfg(feature = "telemetry")]
+use sentry_tracing::LogLayer;
+use sentry_tracing::{BreadcrumbLayer, ErrorLayer, SpanLayer};
 use tracing::{Subscriber, subscriber::DefaultGuard};
 use tracing_log::LogTracer;
 use tracing_subscriber::{
@@ -229,35 +231,39 @@ where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
     use tracing::Level;
+    use tracing_subscriber::filter::filter_fn;
 
     let wire_api_target = Targets::new().with_target("wire::api", tracing::Level::TRACE);
 
-    sentry_tracing::layer()
-        .event_filter(move |md| {
-            let mut event_filter = match *md.level() {
-                Level::ERROR | Level::WARN => EventFilter::Event | EventFilter::Breadcrumb,
-                Level::INFO | Level::DEBUG => EventFilter::Breadcrumb,
-                Level::TRACE => EventFilter::Ignore,
-            };
-
-            if wire_api_target.would_enable(md.target(), md.level()) {
-                event_filter |= EventFilter::Breadcrumb;
-            }
-
-            #[cfg(feature = "telemetry")]
-            if telemetry::feature_flags::stream_logs(md) {
-                event_filter |= EventFilter::Log
-            }
-
-            event_filter
-        })
-        .span_filter(|md| {
-            matches!(
-                *md.level(),
-                Level::ERROR | Level::WARN | Level::INFO | Level::DEBUG
-            )
-        })
+    let span_layer = SpanLayer::new().with_filter(filter_fn(|md| {
+        matches!(
+            *md.level(),
+            Level::ERROR | Level::WARN | Level::INFO | Level::DEBUG
+        )
+    }));
+    let breadcrumb_layer = BreadcrumbLayer::new()
         .enable_span_attributes()
+        .with_filter(filter_fn(move |md| {
+            md.is_span()
+                || *md.level() != Level::TRACE
+                || wire_api_target.would_enable(md.target(), md.level())
+        }));
+    let error_layer = ErrorLayer::new()
+        .enable_span_attributes()
+        .with_filter(filter_fn(|md| {
+            md.is_span() || matches!(*md.level(), Level::ERROR | Level::WARN)
+        }));
+
+    let layer = span_layer.and_then(breadcrumb_layer).and_then(error_layer);
+
+    #[cfg(feature = "telemetry")]
+    let layer = layer.and_then(LogLayer::new().enable_span_attributes().with_filter(
+        tracing_subscriber::filter::dynamic_filter_fn(|md, _| {
+            md.is_span() || telemetry::feature_flags::stream_logs(md)
+        }),
+    ));
+
+    layer
         .with_filter(parse_filter("trace").expect("static filter always parses"))
         .with_filter(DropEventsWhoseMessageContains::all(
             Level::ERROR,

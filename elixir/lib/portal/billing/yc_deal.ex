@@ -22,9 +22,11 @@ defmodule Portal.Billing.YCDeal do
   @overage_key "yc_deal_overage"
   @counted_statuses ["open", "paid", "uncollectible"]
 
-  def enforce_cap(
-        %{"id" => invoice_id, "customer" => customer_id, "total_discount_amounts" => [_ | _]}
-      )
+  def enforce_cap(%{
+        "id" => invoice_id,
+        "customer" => customer_id,
+        "total_discount_amounts" => [_ | _]
+      })
       when is_binary(customer_id) do
     api_token = Portal.Config.fetch_env!(:portal, Portal.Billing) |> Keyword.fetch!(:secret_key)
 
@@ -99,7 +101,9 @@ defmodule Portal.Billing.YCDeal do
 
   defp remove_discount(api_token, subscription_id) do
     case APIClient.delete_subscription_discount(api_token, subscription_id) do
-      {:ok, _response} -> :ok
+      {:ok, _response} ->
+        :ok
+
       {:error, {404, _response}} ->
         Logger.warning("YC deal discount was not on the subscription",
           subscription_id: subscription_id
@@ -107,7 +111,8 @@ defmodule Portal.Billing.YCDeal do
 
         :ok
 
-      {:error, reason} -> {:error, reason}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 end

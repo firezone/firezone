@@ -31,7 +31,7 @@ defmodule Portal.Device do
 
   @type t :: %__MODULE__{
           id: Ecto.UUID.t(),
-          type: :client | :gateway,
+          type: :client | :gateway | nil,
           # nil for pre-created gateways until they first connect and report one
           firezone_id: String.t() | nil,
           name: String.t(),
@@ -43,6 +43,8 @@ defmodule Portal.Device do
           proto_range: Portal.Version.proto_range() | nil,
           attested?: boolean(),
           attested_until: DateTime.t() | nil,
+          certificate_until: DateTime.t() | nil,
+          trust_anchor_ids: [Ecto.UUID.t()],
           firezone_id_merged?: boolean(),
           public_key: String.t() | nil,
           last_seen_user_agent: String.t() | nil,
@@ -61,6 +63,7 @@ defmodule Portal.Device do
           identifier_for_vendor: String.t() | nil,
           firebase_installation_id: String.t() | nil,
           hostname: String.t() | nil,
+          auto_upgrade_enabled: boolean(),
           last_attested_device_serial: String.t() | nil,
           last_attested_device_uuid: String.t() | nil,
           last_attested_mdm_device_id: String.t() | nil,
@@ -69,6 +72,8 @@ defmodule Portal.Device do
           last_attested_cert_issuer: binary() | nil,
           last_attested_at: DateTime.t() | nil,
           verified_at: DateTime.t() | nil,
+          key_hash: binary() | nil,
+          enrolled_token_id: Ecto.UUID.t() | nil,
           inserted_at: DateTime.t(),
           updated_at: DateTime.t()
         }
@@ -77,6 +82,8 @@ defmodule Portal.Device do
     belongs_to :account, Portal.Account, primary_key: true
     field :id, :binary_id, primary_key: true, autogenerate: true
 
+    # Legacy: a client or gateway record from a binary older than 1.7. A device that a 1.7 or
+    # later binary enrolled has no type.
     field :type, Ecto.Enum, values: [:client, :gateway]
 
     field :firezone_id, :string
@@ -121,7 +128,13 @@ defmodule Portal.Device do
     field :last_attested_at, :utc_datetime_usec
     field :verified_at, :utc_datetime_usec
 
+    # Device identity: the SHA-256 of the key that the device's certificates carry.
+    field :key_hash, :binary
+    # The token whose connect made this row. Counts against that token's enrollment limit.
+    field :enrolled_token_id, :binary_id
+
     # Gateway-only
+    field :auto_upgrade_enabled, :boolean, default: false
     has_one :site_device, Portal.SiteDevice, foreign_key: :device_id, references: :id
     has_one :site, through: [:site_device, :site]
 
@@ -153,6 +166,13 @@ defmodule Portal.Device do
 
     # When the certificate that attested THIS connection expires.
     field :attested_until, :utc_datetime_usec, virtual: true
+
+    # When the certificate THIS connection presented expires, whether Firezone's CA or one of
+    # the account's trust anchors issued it.
+    field :certificate_until, :utc_datetime_usec, virtual: true
+
+    # The trust anchors that certificate chains to. Empty for a certificate from Firezone's CA.
+    field :trust_anchor_ids, {:array, :binary_id}, virtual: true, default: []
 
     # Posture provider rows matched to this device, by provider type. Live
     # connection state loaded at connect, read by policy postures.
@@ -189,8 +209,11 @@ defmodule Portal.Device do
     |> validate_identifiers()
     |> validate_type_rules()
     |> check_constraint(:type, name: :devices_type_check)
-    |> unique_constraint(:firezone_id, name: :devices_account_id_client_firezone_id_index)
-    |> unique_constraint(:firezone_id, name: :devices_account_id_firezone_id_index)
+    |> unique_constraint(:firezone_id, name: :devices_account_id_unkeyed_client_firezone_id_index)
+    |> unique_constraint(:firezone_id,
+      name: :devices_account_id_unkeyed_gateway_firezone_id_index
+    )
+    |> unique_constraint(:key_hash, name: :devices_account_id_key_hash_index)
     |> unique_constraint(:ipv4, name: :devices_account_id_ipv4_index)
     |> unique_constraint(:ipv6, name: :devices_account_id_ipv6_index)
     |> unique_constraint(:hostname, name: :devices_account_id_hostname_index)
@@ -202,6 +225,14 @@ defmodule Portal.Device do
   end
 
   @domain "firezone.network"
+
+  @doc "True when `error` is a unique violation on the index of device keys."
+  def key_hash_taken?(%Postgrex.Error{
+        postgres: %{code: :unique_violation, constraint: constraint}
+      }),
+      do: constraint == "devices_account_id_key_hash_index"
+
+  def key_hash_taken?(_error), do: false
 
   @doc "The domain every client device is reached under, the same in every deployment."
   @spec domain() :: String.t()
@@ -271,10 +302,12 @@ defmodule Portal.Device do
   # carries no firezone_id at all: the column stays NULL and can never resolve
   # the row back to a client-supplied value. Every attested row pins a
   # certificate fingerprint, whether or not its certificate also carried an MDM
-  # device id, so that is what marks the row as certificate-identified.
-  # Unattested clients still require a firezone_id.
+  # device id, so that is what marks the row as certificate-identified. A client
+  # enrolled with the device CA is identified by its key in the same way.
+  # Other clients still require a firezone_id.
   defp validate_client_firezone_id(changeset) do
-    if is_nil(get_field(changeset, :last_attested_cert_fingerprint)) do
+    if is_nil(get_field(changeset, :last_attested_cert_fingerprint)) and
+         is_nil(get_field(changeset, :key_hash)) do
       validate_required(changeset, [:firezone_id])
     else
       changeset
@@ -303,7 +336,7 @@ defmodule Portal.Device do
   # Gateway device helpers
 
   def gateway_outdated?(gateway) do
-    latest_release = Portal.ComponentVersions.gateway_version()
+    latest_release = Portal.ComponentReleases.gateway_version()
     version = gateway.last_seen_version
 
     if version do

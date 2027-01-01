@@ -91,7 +91,10 @@ defmodule Portal.Workers.DeleteSubscriptionTest do
       assert_received {:stripe_request, "GET", "/v1/invoices", query, _}
       assert query =~ "subscription=sub_past_due"
       assert query =~ "status=open"
-      assert_received {:stripe_request, "POST", "/v1/invoices/in_past_due", _, "auto_advance=true"}
+
+      assert_received {:stripe_request, "POST", "/v1/invoices/in_past_due", _,
+                       "auto_advance=true"}
+
       assert_received {:stripe_request, "DELETE", "/v1/subscriptions/sub_unpaid", _, _}
       assert_received {:stripe_request, "POST", "/v1/invoices/in_unpaid", _, "auto_advance=true"}
     end
@@ -134,7 +137,12 @@ defmodule Portal.Workers.DeleteSubscriptionTest do
             {200, %{"id" => id, "object" => "subscription", "status" => "canceled"}}
 
           {"GET", ["v1", "invoices"]} ->
-            id = conn |> Plug.Conn.fetch_query_params() |> Map.get(:query_params) |> Map.get("subscription")
+            id =
+              conn
+              |> Plug.Conn.fetch_query_params()
+              |> Map.get(:query_params)
+              |> Map.get("subscription")
+
             {200, %{"object" => "list", "data" => Map.get(invoices, id, []), "has_more" => false}}
 
           {"POST", ["v1", "invoices", id]} ->

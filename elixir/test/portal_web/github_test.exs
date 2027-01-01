@@ -12,7 +12,9 @@ defmodule PortalWeb.GitHubTest do
       config = GitHub.config(@redirect_uri)
 
       assert {:ok, uri} =
-               GitHub.authorization_uri(config, "state-token", "verifier", prompt: "select_account")
+               GitHub.authorization_uri(config, "state-token", "verifier",
+                 prompt: "select_account"
+               )
 
       %URI{host: "github.test", path: "/login/oauth/authorize", query: query} = URI.parse(uri)
       params = URI.decode_query(query)

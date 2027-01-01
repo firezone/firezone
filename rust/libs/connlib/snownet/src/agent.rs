@@ -2,7 +2,7 @@
 //! `Agent::Frostlink`. Mode-irrelevant operations are no-ops on
 //! the wrong variant.
 
-use std::time::Instant;
+use jiff::Timestamp;
 
 use is::stun::StunPacket;
 use is::{Candidate, IceAgent, IceAgentEvent, IceConnectionState, IceCreds};
@@ -30,13 +30,13 @@ impl CandidateOrigin {
 
 #[derive(derive_more::Debug)]
 pub(crate) enum Agent {
-    Ice(IceAgent),
+    Ice(IceAgent, clock::Anchor),
     Frostlink(#[debug(skip)] frostlink::Agent),
 }
 
 impl Agent {
-    pub(crate) fn ice(agent: IceAgent) -> Self {
-        Self::Ice(agent)
+    pub(crate) fn ice(agent: IceAgent, anchor: clock::Anchor) -> Self {
+        Self::Ice(agent, anchor)
     }
 
     pub(crate) fn frostlink() -> Self {
@@ -47,12 +47,19 @@ impl Agent {
         matches!(self, Self::Frostlink(_))
     }
 
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Ice(..) => "ice",
+            Self::Frostlink(_) => "frostlink",
+        }
+    }
+
     /// Rebuild the inner `frostlink::Agent`, dropping locals matching
     /// `should_drop_local` and preserving every remote. No-op on `Self::Ice`.
     pub(crate) fn rebuild_frostlink(
         &mut self,
         should_drop_local: impl FnMut(&frostlink::Candidate) -> bool,
-        now: Instant,
+        now: Timestamp,
     ) {
         if let Self::Frostlink(agent) = self {
             agent.rebuild(should_drop_local, now);
@@ -61,13 +68,13 @@ impl Agent {
 
     pub(crate) fn is_negotiation_complete(&self) -> bool {
         match self {
-            Self::Ice(a) => a.state() == IceConnectionState::Connected,
+            Self::Ice(a, _) => a.state() == IceConnectionState::Connected,
             Self::Frostlink(agent) => agent.primary().is_some(),
         }
     }
 
     pub(crate) fn apply_ice_config(&mut self, config: IceConfig) {
-        if let Self::Ice(a) = self {
+        if let Self::Ice(a, _) = self {
             a.set_max_stun_retransmits(config.max_retrans);
             a.set_max_stun_rto(config.max_rto);
             a.set_initial_stun_rto(config.initial_rto);
@@ -87,7 +94,7 @@ impl Agent {
             return false;
         }
         match self {
-            Self::Ice(a) => {
+            Self::Ice(a, _) => {
                 a.local_credentials() == local_creds
                     && a.remote_credentials().is_some_and(|c| c == remote_creds)
                     && a.controlling() == matches!(ice_role, IceRole::Controlling)
@@ -99,28 +106,28 @@ impl Agent {
     /// Frostlink fans the init out from `upsert_connection` instead.
     pub(crate) fn send_wg_handshake_after_nomination(&self) -> bool {
         match self {
-            Self::Ice(a) => a.controlling(),
+            Self::Ice(a, _) => a.controlling(),
             Self::Frostlink(_) => false,
         }
     }
 
     pub(crate) fn local_ufrag(&self) -> Option<&str> {
         match self {
-            Self::Ice(a) => Some(&a.local_credentials().ufrag),
+            Self::Ice(a, _) => Some(&a.local_credentials().ufrag),
             Self::Frostlink(_) => None,
         }
     }
 
     pub(crate) fn set_local_credentials(&mut self, creds: IceCreds) {
         match self {
-            Self::Ice(a) => a.set_local_credentials(creds),
+            Self::Ice(a, _) => a.set_local_credentials(creds),
             Self::Frostlink(_) => {}
         }
     }
 
     pub(crate) fn set_remote_credentials(&mut self, creds: IceCreds) {
         match self {
-            Self::Ice(a) => a.set_remote_credentials(creds),
+            Self::Ice(a, _) => a.set_remote_credentials(creds),
             Self::Frostlink(_) => {}
         }
     }
@@ -129,10 +136,10 @@ impl Agent {
         &mut self,
         c: Candidate,
         origin: CandidateOrigin,
-        now: Instant,
+        now: Timestamp,
     ) -> Option<Candidate> {
         match self {
-            Self::Ice(a) => a.add_local_candidate(c).cloned(),
+            Self::Ice(a, _) => a.add_local_candidate(c).cloned(),
             Self::Frostlink(agent) => {
                 let candidate = crate::candidate::to_frostlink(&c)
                     .with_local_preference(origin.frostlink_local_preference());
@@ -145,18 +152,18 @@ impl Agent {
         }
     }
 
-    pub(crate) fn add_remote_candidate(&mut self, c: Candidate, now: Instant) {
+    pub(crate) fn add_remote_candidate(&mut self, c: Candidate, now: Timestamp) {
         match self {
-            Self::Ice(a) => a.add_remote_candidate(c),
+            Self::Ice(a, _) => a.add_remote_candidate(c),
             Self::Frostlink(agent) => {
                 agent.add_remote_candidate(crate::candidate::to_frostlink(&c), now)
             }
         }
     }
 
-    pub(crate) fn invalidate_candidate(&mut self, c: &Candidate, now: Instant) -> bool {
+    pub(crate) fn invalidate_candidate(&mut self, c: &Candidate, now: Timestamp) -> bool {
         match self {
-            Self::Ice(a) => a.invalidate_candidate(c),
+            Self::Ice(a, _) => a.invalidate_candidate(c),
             Self::Frostlink(agent) => {
                 let candidate = crate::candidate::to_frostlink(c);
                 let removed_local = agent.remove_local_candidate(&candidate, now);
@@ -169,7 +176,7 @@ impl Agent {
 
     pub(crate) fn local_candidates(&self) -> Box<dyn Iterator<Item = Candidate> + '_> {
         match self {
-            Self::Ice(a) => Box::new(a.local_candidates()),
+            Self::Ice(a, _) => Box::new(a.local_candidates()),
             Self::Frostlink(agent) => Box::new(
                 agent
                     .local_candidates()
@@ -180,7 +187,7 @@ impl Agent {
 
     pub(crate) fn remote_candidates(&self) -> Box<dyn Iterator<Item = Candidate> + '_> {
         match self {
-            Self::Ice(a) => Box::new(a.remote_candidates()),
+            Self::Ice(a, _) => Box::new(a.remote_candidates()),
             Self::Frostlink(agent) => Box::new(
                 agent
                     .remote_candidates()
@@ -191,7 +198,7 @@ impl Agent {
 
     pub(crate) fn contains_remote_candidate(&self, c: &Candidate) -> bool {
         match self {
-            Self::Ice(a) => a.remote_candidates().any(|x| &x == c),
+            Self::Ice(a, _) => a.remote_candidates().any(|x| &x == c),
             Self::Frostlink(agent) => {
                 agent.contains_remote_candidate(&crate::candidate::to_frostlink(c))
             }
@@ -200,30 +207,30 @@ impl Agent {
 
     pub(crate) fn has_remote_candidate(&self, addr: std::net::SocketAddr) -> bool {
         match self {
-            Self::Ice(a) => a.remote_candidates().any(|c| c.addr() == addr),
+            Self::Ice(a, _) => a.remote_candidates().any(|c| c.addr() == addr),
             Self::Frostlink(agent) => agent.remote_candidates().any(|c| c.addr() == addr),
         }
     }
 
     pub(crate) fn remote_candidate_is_relayed(&self, addr: std::net::SocketAddr) -> bool {
         match self {
-            Self::Ice(a) => a
+            Self::Ice(a, _) => a
                 .remote_candidates()
                 .any(|c| c.addr() == addr && c.kind() == is::CandidateKind::Relayed),
             Self::Frostlink(agent) => agent.remote_is_relayed(addr),
         }
     }
 
-    pub(crate) fn handle_stun_packet(&mut self, now: Instant, p: StunPacket<'_>) -> bool {
+    pub(crate) fn handle_stun_packet(&mut self, now: Timestamp, p: StunPacket<'_>) -> bool {
         match self {
-            Self::Ice(a) => a.handle_packet(now, p),
+            Self::Ice(a, anchor) => a.handle_packet(anchor.to_instant(now), p),
             Self::Frostlink(_) => false,
         }
     }
 
-    pub(crate) fn handle_inbound_data(&mut self, now: Instant) {
+    pub(crate) fn handle_inbound_data(&mut self, now: Timestamp) {
         match self {
-            Self::Ice(_) => {}
+            Self::Ice(..) => {}
             Self::Frostlink(agent) => agent.handle_inbound_data(now),
         }
     }
@@ -232,50 +239,50 @@ impl Agent {
         &mut self,
         probe: frostlink::Probe,
         path: (std::net::SocketAddr, std::net::SocketAddr),
-        now: Instant,
+        now: Timestamp,
     ) {
         match self {
-            Self::Ice(_) => {}
+            Self::Ice(..) => {}
             Self::Frostlink(agent) => agent.handle_probe(probe, path, now),
         }
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         match self {
-            Self::Ice(a) => a.handle_timeout(now),
+            Self::Ice(a, anchor) => a.handle_timeout(anchor.to_instant(now)),
             Self::Frostlink(agent) => agent.handle_timeout(now),
         }
     }
 
-    pub(crate) fn poll_timeout(&mut self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&mut self) -> Option<Timestamp> {
         match self {
-            Self::Ice(a) => a.poll_timeout(),
+            Self::Ice(a, anchor) => a.poll_timeout().map(|t| anchor.to_timestamp(t)),
             Self::Frostlink(agent) => agent.poll_timeout(),
         }
     }
 
     pub(crate) fn poll_ice_event(&mut self) -> Option<IceAgentEvent> {
         match self {
-            Self::Ice(a) => a.poll_event(),
+            Self::Ice(a, _) => a.poll_event(),
             Self::Frostlink(_) => None,
         }
     }
 
     pub(crate) fn poll_ice_transmit(&mut self) -> Option<str0m_proto::Transmit> {
         match self {
-            Self::Ice(a) => a.poll_transmit(),
+            Self::Ice(a, _) => a.poll_transmit(),
             Self::Frostlink(_) => None,
         }
     }
 
     pub(crate) fn poll_frostlink_event(&mut self) -> Option<frostlink::Event> {
         match self {
-            Self::Ice(_) => None,
+            Self::Ice(..) => None,
             Self::Frostlink(agent) => agent.poll_event(),
         }
     }
 
-    pub(crate) fn confirm_session(&mut self, now: Instant) {
+    pub(crate) fn confirm_session(&mut self, now: Timestamp) {
         if let Self::Frostlink(agent) = self {
             agent.confirm_session(now);
         }
@@ -283,7 +290,7 @@ impl Agent {
 
     pub(crate) fn poll_frostlink_transmit(&mut self) -> Option<frostlink::Transmit> {
         match self {
-            Self::Ice(_) => None,
+            Self::Ice(..) => None,
             Self::Frostlink(agent) => agent.poll_transmit(),
         }
     }

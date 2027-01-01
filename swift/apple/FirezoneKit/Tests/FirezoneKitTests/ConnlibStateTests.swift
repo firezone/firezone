@@ -9,7 +9,7 @@ import Testing
 
 @testable import FirezoneKit
 
-@Suite("ConnlibState Tests")
+@Suite("Connlib.State Tests")
 struct ConnlibStateTests {
   @Test("State round-trips through a property list")
   func stateRoundTrip() throws {
@@ -60,7 +60,7 @@ struct ConnlibStateTests {
       resources: [makeTestResource(id: "resource-1", name: "Resource A")],
       isLogStreamingActive: false
     )
-    let second = try ConnlibState.makeIfChanged(
+    let second = try Connlib.State.makeIfChanged(
       resources: [makeTestResource(id: "resource-1", name: "Resource A")],
       isLogStreamingActive: false,
       comparedTo: first.hash
@@ -76,7 +76,7 @@ struct ConnlibStateTests {
       resources: [makeTestResource(id: "resource-1", name: "Resource A")],
       isLogStreamingActive: false
     )
-    let second = try ConnlibState.makeIfChanged(
+    let second = try Connlib.State.makeIfChanged(
       resources: [makeTestResource(id: "resource-2", name: "Resource B")],
       isLogStreamingActive: false,
       comparedTo: first.hash
@@ -91,7 +91,7 @@ struct ConnlibStateTests {
       resources: [makeTestDevicePool(devices: [])],
       isLogStreamingActive: false
     )
-    let second = try ConnlibState.makeIfChanged(
+    let second = try Connlib.State.makeIfChanged(
       resources: [makeTestDevicePool(devices: [makeTestConnectedDevice(id: "device-1")])],
       isLogStreamingActive: false,
       comparedTo: first.hash
@@ -106,7 +106,7 @@ struct ConnlibStateTests {
       resources: nil,
       isLogStreamingActive: false
     )
-    let second = try ConnlibState.makeIfChanged(
+    let second = try Connlib.State.makeIfChanged(
       resources: nil,
       isLogStreamingActive: true,
       comparedTo: first.hash
@@ -155,9 +155,9 @@ struct ConnlibStateTests {
   private func makeChange(
     resources: [FirezoneKit.Resource]?,  // swiftlint:disable:this discouraged_optional_collection
     isLogStreamingActive: Bool
-  ) throws -> ConnlibState.Change {
+  ) throws -> Connlib.State.Change {
     try #require(
-      try ConnlibState.makeIfChanged(
+      try Connlib.State.makeIfChanged(
         resources: resources,
         isLogStreamingActive: isLogStreamingActive,
         comparedTo: Data()

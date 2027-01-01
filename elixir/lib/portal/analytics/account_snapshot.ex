@@ -41,6 +41,7 @@ defmodule Portal.Analytics.AccountSnapshot do
             accounts
             |> Database.fetch_counts_for_accounts(now)
             |> add_presence_counts(accounts, now)
+
           {build_events(accounts, counts, now), List.last(accounts).id}
       end
     end)

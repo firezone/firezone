@@ -78,7 +78,6 @@ defmodule Portal.Account do
     has_many :oidc_auth_providers, Portal.OIDC.AuthProvider
     has_one :email_otp_auth_provider, Portal.EmailOTP.AuthProvider
     has_one :userpass_auth_provider, Portal.Userpass.AuthProvider
-    has_one :x509_auth_provider, Portal.X509.AuthProvider
 
     # Billing limit exceeded flags - set by CheckAccountLimits worker and Stripe event processing
     field :users_limit_exceeded, :boolean, default: false
@@ -157,12 +156,26 @@ defmodule Portal.Account do
   def pending_deletion?(%__MODULE__{scheduled_deletion_at: nil}), do: false
   def pending_deletion?(%__MODULE__{}), do: true
 
+  @region_transfer_reason "Region transfer in progress"
+
+  @spec region_transfer_reason() :: String.t()
+  def region_transfer_reason, do: @region_transfer_reason
+
+  @spec in_region_transfer?(t()) :: boolean()
+  def in_region_transfer?(%__MODULE__{
+        is_disabled: true,
+        disabled_reason: @region_transfer_reason
+      }),
+      do: true
+
+  def in_region_transfer?(%__MODULE__{}), do: false
+
   @spec locked?(t()) :: boolean()
   def locked?(%__MODULE__{lock_enabled_at: nil}), do: false
   def locked?(%__MODULE__{}), do: true
 
-  # sobelow_skip ["DOS.BinToAtom"]
   for feature <- Portal.Accounts.Features.__schema__(:fields) do
+    # sobelow_skip ["DOS.BinToAtom"]
     def unquote(:"#{feature}_enabled?")(account) do
       account_feature_enabled?(account, unquote(feature))
     end
@@ -171,6 +184,11 @@ defmodule Portal.Account do
   defp account_feature_enabled?(account, feature) do
     Map.fetch!(account.features || %Portal.Accounts.Features{}, feature) || false
   end
+
+  @doc "Whether staff turned on adding devices to sites for this account."
+  @spec unified_devices?(t()) :: boolean()
+  def unified_devices?(%__MODULE__{metadata: %{unified_devices: true}}), do: true
+  def unified_devices?(%__MODULE__{}), do: false
 
   # Every slug an account uses is kept in account_slugs so that old slugs keep
   # redirecting and no other account can take them. Runs inside the insert or
@@ -220,14 +238,20 @@ defmodule Portal.Account do
         add_error(changeset, :slug, "has already been taken")
 
       {:error, :unavailable} ->
-        add_error(changeset, :slug, "cannot be reserved right now, please try again in a few minutes")
+        add_error(
+          changeset,
+          :slug,
+          "cannot be reserved right now, please try again in a few minutes"
+        )
     end
   end
 
   # The registry needs the account ID before the row exists, so an insert
   # picks its ID here instead of at write time.
   defp ensure_id(%Ecto.Changeset{action: :insert} = changeset) do
-    if get_field(changeset, :id), do: changeset, else: put_change(changeset, :id, Ecto.UUID.generate())
+    if get_field(changeset, :id),
+      do: changeset,
+      else: put_change(changeset, :id, Ecto.UUID.generate())
   end
 
   defp ensure_id(changeset), do: changeset
@@ -290,6 +314,8 @@ defmodule Portal.Account.Metadata do
   embedded_schema do
     field :marketing_attribution, :map
     field :region_transfer, :map
+    # Set by staff only, never cast, so Stripe and admins cannot change it. nil means off.
+    field :unified_devices, :boolean
     embeds_one :stripe, Portal.Account.Metadata.Stripe, on_replace: :update
   end
 
@@ -314,6 +340,9 @@ defmodule Portal.Account.Metadata.Stripe do
     field :trial_ends_at, :utc_datetime_usec
     field :support_type, :string
     embeds_many :add_ons, Portal.Account.Metadata.Stripe.AddOn, on_replace: :delete
+
+    embeds_one :billing_address, Portal.Account.Metadata.Stripe.BillingAddress,
+      on_replace: :delete
   end
 
   def changeset(stripe \\ %__MODULE__{}, attrs) do
@@ -328,6 +357,30 @@ defmodule Portal.Account.Metadata.Stripe do
       :support_type
     ])
     |> cast_embed(:add_ons, with: &Portal.Account.Metadata.Stripe.AddOn.changeset/2)
+    |> cast_embed(:billing_address)
+  end
+end
+
+defmodule Portal.Account.Metadata.Stripe.BillingAddress do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @type t :: %__MODULE__{}
+
+  @fields [:line1, :line2, :city, :state, :postal_code, :country]
+
+  @primary_key false
+  embedded_schema do
+    field :line1, :string
+    field :line2, :string
+    field :city, :string
+    field :state, :string
+    field :postal_code, :string
+    field :country, :string
+  end
+
+  def changeset(address \\ %__MODULE__{}, attrs) do
+    cast(address, attrs, @fields)
   end
 end
 

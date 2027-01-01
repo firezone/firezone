@@ -274,13 +274,16 @@ defmodule Portal.Replication.Decoder do
   defp parse_array_separator("}", acc), do: {:ok, Enum.reverse(acc)}
   defp parse_array_separator(_rest, _acc), do: :error
 
-  defp parse_quoted_element(<<?\\, char, rest::binary>>, acc), do: parse_quoted_element(rest, [char | acc])
+  defp parse_quoted_element(<<?\\, char, rest::binary>>, acc),
+    do: parse_quoted_element(rest, [char | acc])
 
   defp parse_quoted_element(<<?", rest::binary>>, acc) do
     {:ok, acc |> Enum.reverse() |> IO.iodata_to_binary(), rest}
   end
 
-  defp parse_quoted_element(<<char, rest::binary>>, acc), do: parse_quoted_element(rest, [char | acc])
+  defp parse_quoted_element(<<char, rest::binary>>, acc),
+    do: parse_quoted_element(rest, [char | acc])
+
   defp parse_quoted_element(<<>>, _acc), do: :error
 
   defp unquoted_element("NULL"), do: nil

@@ -15,23 +15,32 @@
   ///
   /// The app drives tunnel sessions from the main actor.
   @MainActor
-  final class MockTunnelSession: @preconcurrency TunnelSessionProtocol {
+  final class MockTunnelSession: @preconcurrency TunnelProviderSession {
     private(set) var status: NEVPNStatus
 
     /// What the next poll reports; `nil` resources are a portal that has not sent `init`.
     var resources: [Resource]?  // swiftlint:disable:this discouraged_optional_collection
     var actorName: String?
     var accountSlug: String?
+    var usesMachineToken = false
     /// Handed over on the next poll and consumed by it, like the provider's mailbox.
     var notifications: [UnreachableResource] = []
     /// Drops to zero when a clear is acknowledged, so the settings screen shows the size
     /// a real provider would report afterwards.
     var providerLogFolderSize: Int64
 
+    /// Whether the system has the VPN configuration this session belongs to.
+    fileprivate(set) var isConfigurationInstalled = true
+
     /// Ends every start the way a provider that cannot bring the tunnel up does: the
     /// status falls back to disconnected with this as the last disconnect error.
     var startFailure: (any Error)?
 
+    /// The keychain the app keeps the signed-in user's token in, for the provider to load.
+    let keychain = FakeKeychain()
+    nonisolated var tokenLocation: Token.Location {
+      .user(appGroup: "test.app-group", keychain: keychain)
+    }
     /// The options of every start, cycle starts included.
     private(set) var starts: [[String: Any]] = []
     private(set) var messages: [ProviderMessage] = []
@@ -76,6 +85,12 @@
       transition(to: .disconnected)
     }
 
+    /// Removes the VPN configuration the way the user does in System Settings.
+    func removeConfiguration() {
+      isConfigurationInstalled = false
+      transition(to: .invalid)
+    }
+
     /// Ends the session the way the provider does when connlib reports a disconnect.
     func disconnect(with error: any Error) {
       lastDisconnectError = error
@@ -105,11 +120,12 @@
       switch message {
       case .pollUpdates(let request):
         do {
-          let stateChange = try ConnlibState.makeIfChanged(
+          let stateChange = try Connlib.State.makeIfChanged(
             resources: resources,
             isLogStreamingActive: false,
             accountSlug: accountSlug,
             actorName: actorName,
+            usesMachineToken: usesMachineToken,
             comparedTo: request.stateHash
           )
           let response = StatePollResponse(stateChange: stateChange, notifications: notifications)
@@ -174,50 +190,80 @@
     )
   }
 
+  /// One VPN configuration, as `NETunnelProviderManager` represents it.
   @MainActor
   final class MockTunnelProviderManager: TunnelProviderManager {
     var isEnabled = true
     var localizedDescription: String? = VPNConfigurationManager.bundleDescription
     var protocolConfiguration: NEVPNProtocol?
-    var tunnelSession: (any TunnelSessionProtocol)? { session }
+    var tunnelSession: (any TunnelProviderSession)? { session }
     // Only the system would read this, to launch the extension; the mock never talks to
     // the system, so the shipped identifier serves as well as a derived one.
-    let extensionBundleIdentifier = "dev.firezone.firezone.network-extension"
+    static let extensionBundleIdentifier = "dev.firezone.firezone.network-extension"
+    var extensionBundleIdentifier: String { Self.extensionBundleIdentifier }
 
     let session: MockTunnelSession
+    private(set) var saveCount = 0
+    private var saved: NETunnelProviderProtocol?
+    private var savedIsEnabled = true
 
-    init(session: MockTunnelSession, configuration: Configuration) {
+    init(
+      session: MockTunnelSession = MockTunnelSession(status: .disconnected),
+      protocolConfiguration: NETunnelProviderProtocol
+    ) {
       self.session = session
-
-      let proto = NETunnelProviderProtocol()
-      proto.providerConfiguration = configuration.toProviderConfiguration()
-      proto.providerBundleIdentifier = extensionBundleIdentifier
-      proto.serverAddress = "Firezone"
-      protocolConfiguration = proto
+      self.protocolConfiguration = protocolConfiguration
+      saved = protocolConfiguration.copy() as? NETunnelProviderProtocol
     }
 
-    func saveToPreferences() async throws {}
-    func loadFromPreferences() async throws {}
+    convenience init(session: MockTunnelSession, configuration: Configuration) {
+      let proto = NETunnelProviderProtocol()
+      proto.providerConfiguration = configuration.toProviderConfiguration()
+      proto.providerBundleIdentifier = Self.extensionBundleIdentifier
+      proto.serverAddress = "Firezone"
+      self.init(session: session, protocolConfiguration: proto)
+    }
+
+    func saveToPreferences() async throws {
+      saveCount += 1
+      saved = protocolConfiguration?.copy() as? NETunnelProviderProtocol
+      savedIsEnabled = isEnabled
+    }
+
+    /// Discards what was not saved.
+    func loadFromPreferences() async throws {
+      protocolConfiguration = saved?.copy() as? NETunnelProviderProtocol
+      isEnabled = savedIsEnabled
+    }
   }
 
+  /// The VPN configurations the system has for the app.
+  ///
   /// Both factory methods hand back the same manager, so session identity survives a
   /// reload and `Store` can subscribe to one mock session for the life of the app.
   @MainActor
   final class MockTunnelProviderManagerFactory: TunnelProviderManagerFactory {
     private let manager: MockTunnelProviderManager
-    private let isInstalled: Bool
+    private let otherManagers: [MockTunnelProviderManager]
 
-    /// `installed` says whether a load finds the configuration; creating one hands it
-    /// out either way.
-    init(manager: MockTunnelProviderManager, installed: Bool = true) {
+    /// `installed` says whether a load finds `manager` before one is created.
+    init(
+      manager: MockTunnelProviderManager,
+      otherManagers: [MockTunnelProviderManager] = [],
+      installed: Bool = true
+    ) {
       self.manager = manager
-      self.isInstalled = installed
+      self.otherManagers = otherManagers
+      manager.session.isConfigurationInstalled = installed
     }
 
     func loadAllFromPreferences() async throws -> [any TunnelProviderManager] {
-      isInstalled ? [manager] : []
+      (manager.session.isConfigurationInstalled ? [manager] : []) + otherManagers
     }
 
-    func createManager() -> any TunnelProviderManager { manager }
+    func createManager() -> any TunnelProviderManager {
+      manager.session.isConfigurationInstalled = true
+      return manager
+    }
   }
 #endif

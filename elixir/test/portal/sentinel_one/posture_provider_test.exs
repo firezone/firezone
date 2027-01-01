@@ -17,6 +17,7 @@ defmodule Portal.SentinelOne.PostureProviderTest do
       |> PostureProvider.changeset()
 
     assert changeset.valid?
+
     assert Ecto.Changeset.get_change(changeset, :management_url) ==
              "https://tenant-us1.sentinelone.net"
   end
@@ -31,6 +32,7 @@ defmodule Portal.SentinelOne.PostureProviderTest do
       |> PostureProvider.changeset()
 
     refute changeset.valid?
+
     assert "must be a SentinelOne management URL, such as https://acme.sentinelone.net" in errors_on(
              changeset
            ).management_url

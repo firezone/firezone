@@ -46,7 +46,8 @@ defmodule Portal.GatewayTest do
         )
         |> Device.changeset()
 
-      assert %{identifier_for_vendor: ["should be at most 255 character(s)"]} = errors_on(changeset)
+      assert %{identifier_for_vendor: ["should be at most 255 character(s)"]} =
+               errors_on(changeset)
     end
 
     test "cannot be verified" do
@@ -90,6 +91,41 @@ defmodule Portal.GatewayTest do
       assert {:ok, _gateway} = update_firezone_id(gateway_fixture(), gateway.firezone_id)
     end
   end
+
+  describe "device key" do
+    setup do
+      account = Portal.AccountFixtures.account_fixture()
+      %{account: account, gateway: gateway_fixture(account: account)}
+    end
+
+    test "lets gateways with a key share a firezone_id", %{account: account, gateway: gateway} do
+      Repo.update_all(from(d in Device, where: d.id == ^gateway.id), set: [key_hash: key_hash()])
+      other = gateway_fixture(account: account)
+
+      assert {:ok, _gateway} = update_firezone_id(other, gateway.firezone_id)
+    end
+
+    test "gives each key one device in the account", %{account: account, gateway: gateway} do
+      key_hash = key_hash()
+      Repo.update_all(from(d in Device, where: d.id == ^gateway.id), set: [key_hash: key_hash])
+
+      assert {:error, changeset} =
+               gateway_fixture(account: account)
+               |> change(key_hash: key_hash)
+               |> Device.changeset()
+               |> Repo.update()
+
+      assert %{key_hash: ["has already been taken"]} = errors_on(changeset)
+
+      assert {:ok, _gateway} =
+               gateway_fixture()
+               |> change(key_hash: key_hash)
+               |> Device.changeset()
+               |> Repo.update()
+    end
+  end
+
+  defp key_hash, do: :crypto.strong_rand_bytes(32)
 
   defp update_firezone_id(gateway, firezone_id) do
     gateway

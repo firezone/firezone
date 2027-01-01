@@ -14,11 +14,15 @@
 //! <https://superuser.com/a/1752670>
 
 use crate::DnsController;
-use crate::windows::{CREATE_NO_WINDOW, TUNNEL_UUID, error::EPT_S_NOT_REGISTERED};
-use anyhow::{Context as _, ErrorExt as _, Result};
+use crate::windows::{CREATE_NO_WINDOW, TUNNEL_UUID};
+use anyhow::{Context as _, Result};
 use dns_types::DomainName;
 use std::{io, net::IpAddr, os::windows::process::CommandExt, path::Path, process::Command};
-use windows::Win32::System::GroupPolicy::{RP_FORCE, RefreshPolicyEx};
+use windows::Win32::{
+    Foundation::WIN32_ERROR,
+    System::GroupPolicy::{GenerateGPNotification, RP_FORCE, RefreshPolicyEx},
+};
+use winreg::types::ToRegValue;
 
 // Unique magic number that we can use to delete our well-known NRPT rule.
 // Copied from the deep link schema
@@ -40,8 +44,7 @@ impl DnsController {
     /// Deactivate any control Firezone has over the computer's DNS
     ///
     /// Must be `sync` so we can call it from `Drop`
-    #[expect(clippy::unnecessary_wraps, reason = "Linux version is fallible")]
-    pub fn deactivate(&mut self) -> Result<()> {
+    pub fn deactivate(&mut self) {
         let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
 
         if let Err(error) = delete_subkey(&hklm, local_nrpt_path().join(NRPT_REG_KEY)) {
@@ -51,23 +54,17 @@ impl DnsController {
             tracing::warn!("Failed to delete group NRPT: {error:#}");
         }
 
-        match refresh_group_policy() {
-            Ok(()) => {}
-            Err(e)
-                if e.any_downcast_ref::<windows::core::Error>()
-                    .is_some_and(|e| e.code() == EPT_S_NOT_REGISTERED) =>
-            {
-                // This may happen if we make this syscall multiple times in a row (which we do as we shut down).
-                // It isn't very concerning and deactivation of DNS control is on a best-effort basis anyway.
-            }
-            Err(e) => {
-                tracing::warn!("{e:#}");
+        if hklm.open_subkey(group_nrpt_path()).is_ok() {
+            match notify_group_policy_change() {
+                Ok(()) => tracing::debug!("Sent group policy notification"),
+                Err(error) => {
+                    tracing::error!("{error:#}");
+                    return;
+                }
             }
         }
 
         tracing::info!("Deactivated DNS control");
-
-        Ok(())
     }
 
     /// Set the computer's system-wide DNS servers
@@ -198,7 +195,11 @@ fn set_nameservers_on_interface(dns_config: &[IpAddr]) -> Result<()> {
     let ipv4_nameservers = itertools::join(dns_config.iter().filter(|addr| addr.is_ipv4()), ";");
     let ipv6_nameservers = itertools::join(dns_config.iter().filter(|addr| addr.is_ipv6()), ";");
 
-    set_on_tunnel_interfaces("NameServer", &ipv4_nameservers, &ipv6_nameservers)?;
+    set_on_tunnel_interfaces(
+        "NameServer",
+        ipv4_nameservers.as_str(),
+        ipv6_nameservers.as_str(),
+    )?;
 
     Ok(())
 }
@@ -209,15 +210,22 @@ fn set_nameservers_on_interface(dns_config: &[IpAddr]) -> Result<()> {
 fn set_search_domain_on_interface(search_domain: Option<DomainName>) -> Result<()> {
     let search_list = search_domain.map(|d| d.to_string()).unwrap_or_default(); // Default to empty string in order to "unset" the search domain.
 
-    set_on_tunnel_interfaces("SearchList", &search_list, &search_list)?;
+    set_on_tunnel_interfaces("SearchList", search_list.as_str(), search_list.as_str())?;
 
     Ok(())
+}
+
+/// Stops Windows from registering the tunnel IPs with the DNS server of the machine's domain.
+///
+/// Must be called before the tunnel interface has IPs, otherwise Windows may already have registered them.
+pub(crate) fn disable_dns_registration() -> Result<()> {
+    set_on_tunnel_interfaces("RegistrationEnabled", 0u32, 0u32)
 }
 
 /// Sets a value on the tunnel interface's registry key of each IP family.
 ///
 /// A missing interface key means the IP family is disabled on this system, so we skip it.
-fn set_on_tunnel_interfaces(name: &str, ipv4: &str, ipv6: &str) -> Result<()> {
+fn set_on_tunnel_interfaces<T: ToRegValue>(name: &str, ipv4: T, ipv6: T) -> Result<()> {
     let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
 
     for (interfaces, value) in [(TCPIP_INTERFACES, ipv4), (TCPIP6_INTERFACES, ipv6)] {
@@ -256,6 +264,20 @@ fn group_nrpt_path() -> &'static Path {
 fn refresh_group_policy() -> Result<()> {
     // SAFETY: No pointers involved, and the docs say nothing about threads.
     unsafe { RefreshPolicyEx(true, RP_FORCE) }.context("Failed to refresh group policy")?;
+
+    Ok(())
+}
+
+/// Tells the subscribers of machine policy changes, including the DNS client, to re-read their settings.
+///
+/// Unlike a Group Policy refresh, this does not need to reach a domain controller.
+/// Requires running as `LocalSystem`.
+fn notify_group_policy_change() -> Result<()> {
+    // SAFETY: The product name is a static, NUL-terminated string, and the docs say nothing about threads.
+    let code = unsafe { GenerateGPNotification(true, windows::core::w!("Firezone"), 0) };
+    WIN32_ERROR(code)
+        .ok()
+        .context("Failed to send group policy notification")?;
 
     Ok(())
 }

@@ -35,8 +35,17 @@ defmodule Portal.Workers.PartitionLogTablesTest do
       assert Database.maintain("api_request_logs") == %{created: 1, dropped: 0}
       assert Database.maintain("api_request_logs") == %{created: 0, dropped: 0}
 
-      assert %{rows: [[true]]} = Repo.query!("SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = $1::text::regclass AND contype = 'p')", [name])
-      assert %{rows: [[true]]} = Repo.query!("SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = $1::text::regclass AND contype = 'f')", [name])
+      assert %{rows: [[true]]} =
+               Repo.query!(
+                 "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = $1::text::regclass AND contype = 'p')",
+                 [name]
+               )
+
+      assert %{rows: [[true]]} =
+               Repo.query!(
+                 "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = $1::text::regclass AND contype = 'f')",
+                 [name]
+               )
     end)
   end
 end

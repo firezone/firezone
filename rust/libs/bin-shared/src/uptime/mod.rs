@@ -47,7 +47,7 @@ pub fn get() -> Option<Duration> {
 
 #[cfg(target_os = "macos")]
 pub fn get() -> Option<Duration> {
-    // TODO: This is stubbed on macOS for now so that mac developers can help out on the Tauri UI.
+    // TODO: This is stubbed on macOS for now so that mac developers can help out on the GUI.
     None
 }
 

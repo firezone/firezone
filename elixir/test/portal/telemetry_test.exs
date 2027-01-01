@@ -1,6 +1,8 @@
 defmodule Portal.TelemetryTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   @config %{node_name: "test"}
 
   describe "metrics/0" do
@@ -84,6 +86,39 @@ defmodule Portal.TelemetryTest do
       assert [:portal, :directory_sync, :data_fetch_total_time] in metric_names
       assert [:portal, :directory_sync, :db_operations_total_time] in metric_names
       assert [:portal, :directory_sync, :total_time] in metric_names
+    end
+  end
+
+  describe "emit_relay_metrics/1" do
+    setup :attach_handler
+
+    @tag event: [:portal, :relays]
+    test "emits the number of listed relays" do
+      relays = %{"relay-1" => %{metas: []}, "relay-2" => %{metas: []}}
+
+      assert Portal.Telemetry.emit_relay_metrics(fn -> relays end) == :ok
+      assert_receive {[:portal, :relays], %{online_relays_count: 2}}
+    end
+
+    @tag event: [:portal, :relays]
+    test "logs and returns :ok when the lookup exits" do
+      log =
+        capture_log(fn ->
+          assert Portal.Telemetry.emit_relay_metrics(fn -> exit(:timeout) end) == :ok
+        end)
+
+      assert log =~ "Error in emit_relay_metrics"
+      refute_received {[:portal, :relays], _measurements}
+    end
+  end
+
+  describe "emit_cluster_metrics/1" do
+    setup :attach_handler
+
+    @tag event: [:portal, :cluster]
+    test "emits the number of listed nodes" do
+      assert Portal.Telemetry.emit_cluster_metrics(fn -> [:a@node, :b@node] end) == :ok
+      assert_receive {[:portal, :cluster], %{discovered_nodes_count: 2}}
     end
   end
 
@@ -400,6 +435,135 @@ defmodule Portal.TelemetryTest do
     end
   end
 
+  describe "account_attributes/1" do
+    test "tags a signed-in page view with its account" do
+      account_id = Ecto.UUID.generate()
+
+      assert Portal.Telemetry.account_attributes(%{assigns: %{subject: subject(account_id)}}) ==
+               %{"account_id" => account_id}
+    end
+
+    test "adds nothing to a page view without a signed-in subject" do
+      assert Portal.Telemetry.account_attributes(%{assigns: %{}}) == %{}
+      assert Portal.Telemetry.account_attributes(%{assigns: %{subject: nil}}) == %{}
+    end
+
+    test "page view counters accept a signed-in socket" do
+      socket = %{view: PortalWeb.Sites, assigns: %{subject: subject(Ecto.UUID.generate())}}
+
+      for event <- [
+            [:phoenix, :live_view, :mount, :stop],
+            [:phoenix, :live_view, :handle_params, :stop]
+          ] do
+        assert :ok =
+                 Portal.Telemetry.handle_liveview_lifecycle_metric(
+                   event,
+                   %{duration: 1_000},
+                   %{socket: socket, params: %{}, session: %{}, uri: "https://example.com"},
+                   @config
+                 )
+      end
+    end
+  end
+
+  describe "liveview_metric_attributes/3" do
+    for kind <- [:mount, :handle_params] do
+      test "puts the account on the #{kind} counter but not its histogram" do
+        account_id = Ecto.UUID.generate()
+
+        socket = %{
+          view: PortalWeb.Sites,
+          transport_pid: self(),
+          assigns: %{subject: subject(account_id)}
+        }
+
+        assert Portal.Telemetry.liveview_metric_attributes(
+                 [:phoenix, :live_view, unquote(kind), :stop],
+                 %{socket: socket, params: %{}},
+                 @config
+               ) == %{
+                 counter: %{
+                   "live_view" => "PortalWeb.Sites",
+                   "node_name" => "test",
+                   "account_id" => account_id,
+                   "connected" => true
+                 },
+                 histogram: %{"live_view" => "PortalWeb.Sites", "node_name" => "test"}
+               }
+      end
+
+      test "leaves the account off a signed-out #{kind}" do
+        socket = %{view: PortalWeb.SignUp, transport_pid: self(), assigns: %{}}
+        attrs = %{"live_view" => "PortalWeb.SignUp", "node_name" => "test"}
+
+        assert Portal.Telemetry.liveview_metric_attributes(
+                 [:phoenix, :live_view, unquote(kind), :stop],
+                 %{socket: socket, params: %{}},
+                 @config
+               ) == %{counter: Map.put(attrs, "connected", true), histogram: attrs}
+      end
+
+      test "marks a static #{kind} render as not connected, on the counter only" do
+        socket = %{view: PortalWeb.SignUp, transport_pid: nil, assigns: %{}}
+        attrs = %{"live_view" => "PortalWeb.SignUp", "node_name" => "test"}
+
+        assert Portal.Telemetry.liveview_metric_attributes(
+                 [:phoenix, :live_view, unquote(kind), :stop],
+                 %{socket: socket, params: %{}},
+                 @config
+               ) == %{counter: Map.put(attrs, "connected", false), histogram: attrs}
+      end
+    end
+
+    test "puts the tab on a LiveView event" do
+      attrs = %{
+        "live_view" => "PortalWeb.Actors",
+        "event" => "change_tab",
+        "node_name" => "test",
+        "tab" => "groups"
+      }
+
+      assert Portal.Telemetry.liveview_metric_attributes(
+               [:phoenix, :live_view, :handle_event, :stop],
+               %{
+                 socket: %{view: PortalWeb.Actors},
+                 event: "change_tab",
+                 params: %{"tab" => "groups"}
+               },
+               @config
+             ) == %{counter: attrs, histogram: attrs}
+    end
+
+    test "puts the tab on a LiveComponent event" do
+      attrs = %{
+        "component" => "PortalWeb.GettingStarted",
+        "event" => "client_tab",
+        "node_name" => "test",
+        "tab" => "macos"
+      }
+
+      assert Portal.Telemetry.liveview_metric_attributes(
+               [:phoenix, :live_component, :handle_event, :stop],
+               %{
+                 component: PortalWeb.GettingStarted,
+                 event: "client_tab",
+                 params: %{"tab" => "macos"}
+               },
+               @config
+             ) == %{counter: attrs, histogram: attrs}
+    end
+
+    test "leaves the tab off an event without one" do
+      attrs = %{"live_view" => "PortalWeb.Actors", "event" => "save", "node_name" => "test"}
+
+      assert Portal.Telemetry.liveview_metric_attributes(
+               [:phoenix, :live_view, :handle_event, :stop],
+               %{socket: %{view: PortalWeb.Actors}, event: "save", params: %{"name" => "x"}},
+               @config
+             ) == %{counter: attrs, histogram: attrs}
+    end
+  end
+
   describe "handle_liveview_event_metric/4" do
     test "returns :ok for a LiveView handle_event" do
       socket = %{view: PortalWeb.SignInLive}
@@ -421,6 +585,78 @@ defmodule Portal.TelemetryTest do
                  %{component: PortalWeb.Components.ResourceForm, event: "save", params: %{}},
                  @config
                )
+    end
+
+    test "returns :ok for tab events from a LiveView and a LiveComponent" do
+      assert :ok =
+               Portal.Telemetry.handle_liveview_event_metric(
+                 [:phoenix, :live_view, :handle_event, :stop],
+                 %{duration: 1_000},
+                 %{
+                   socket: %{view: PortalWeb.Actors},
+                   event: "change_tab",
+                   params: %{"tab" => "groups"}
+                 },
+                 @config
+               )
+
+      assert :ok =
+               Portal.Telemetry.handle_liveview_event_metric(
+                 [:phoenix, :live_component, :handle_event, :stop],
+                 %{duration: 1_000},
+                 %{
+                   component: PortalWeb.GettingStarted,
+                   event: "client_tab",
+                   params: %{"tab" => "macos"}
+                 },
+                 @config
+               )
+    end
+  end
+
+  describe "event_tab_attributes/1" do
+    test "tags a known tab" do
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => "groups"}) == %{"tab" => "groups"}
+    end
+
+    test "records an unknown or non-string tab as other" do
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => "<script>"}) == %{"tab" => "other"}
+
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => String.duplicate("a", 500)}) == %{
+               "tab" => "other"
+             }
+
+      assert Portal.Telemetry.event_tab_attributes(%{"tab" => %{"nested" => "groups"}}) == %{
+               "tab" => "other"
+             }
+    end
+
+    test "adds nothing when the event has no tab" do
+      assert Portal.Telemetry.event_tab_attributes(%{"id" => "123"}) == %{}
+      assert Portal.Telemetry.event_tab_attributes(%{}) == %{}
+      assert Portal.Telemetry.event_tab_attributes(nil) == %{}
+    end
+
+    # Tabs named in templates are the common case; dynamic tab lists (Getting
+    # started, setup instructions) are covered by the allowlist directly.
+    test "knows every tab named in a portal template" do
+      tabs =
+        Path.expand("../../lib/portal_web/**/*.ex", __DIR__)
+        |> Path.wildcard()
+        |> Enum.flat_map(fn path ->
+          Regex.scan(~r/(?:phx-value-tab|\btab)="([^"]+)"/, File.read!(path),
+            capture: :all_but_first
+          )
+        end)
+        |> List.flatten()
+        |> Enum.uniq()
+
+      assert tabs != []
+
+      for tab <- tabs do
+        assert Portal.Telemetry.event_tab_attributes(%{"tab" => tab}) == %{"tab" => tab},
+               "tab #{inspect(tab)} is used in a template but missing from Portal.Telemetry's @event_tabs"
+      end
     end
   end
 
@@ -665,6 +901,40 @@ defmodule Portal.TelemetryTest do
     end
   end
 
+  describe "getting_started_auto_opened/0" do
+    test "emits a count of one" do
+      test_pid = self()
+      handler_id = "test-getting-started-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler_id,
+        [:portal, :getting_started, :auto_opened],
+        fn event, measurements, metadata, _config ->
+          if self() == test_pid, do: send(test_pid, {event, measurements, metadata})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      assert :ok = Portal.Telemetry.getting_started_auto_opened()
+
+      assert_receive {[:portal, :getting_started, :auto_opened], %{count: 1}, %{}}
+    end
+  end
+
+  describe "handle_getting_started_metric/4" do
+    test "returns :ok for an automatic open" do
+      assert :ok =
+               Portal.Telemetry.handle_getting_started_metric(
+                 [:portal, :getting_started, :auto_opened],
+                 %{count: 1},
+                 %{},
+                 @config
+               )
+    end
+  end
+
   describe "handle_flow_log_metric/4" do
     test "returns :ok for an unauthorized upload" do
       assert :ok =
@@ -684,6 +954,88 @@ defmodule Portal.TelemetryTest do
                  %{bucket: :device, role: :initiator},
                  @config
                )
+    end
+  end
+
+  describe "handle_http_metric/4 for crashed requests" do
+    test "returns :ok for a server error, a client error and an exit" do
+      for exception <- [
+            %RuntimeError{message: "boom"},
+            %Phoenix.NotAcceptableError{message: "no", accepts: []},
+            :killed
+          ] do
+        assert :ok =
+                 Portal.Telemetry.handle_http_metric(
+                   [:bandit, :request, :exception],
+                   %{},
+                   %{exception: exception},
+                   @config
+                 )
+      end
+    end
+  end
+
+  describe "handle_job_metric/4" do
+    test "returns :ok for finished and failed jobs" do
+      for {event, state} <- [stop: :success, stop: :snoozed, exception: :discard] do
+        assert :ok =
+                 Portal.Telemetry.handle_job_metric(
+                   [:oban, :job, event],
+                   %{duration: 1_000_000, queue_time: 500_000},
+                   %{job: %Oban.Job{worker: "Portal.SomeWorker", queue: "default"}, state: state},
+                   @config
+                 )
+      end
+    end
+  end
+
+  describe "handle_db_metric/4 for failed queries" do
+    test "returns :ok for every kind of error" do
+      for error <- [
+            %Postgrex.Error{postgres: %{code: :unique_violation, pg_code: "23505"}},
+            %DBConnection.ConnectionError{message: "timeout"}
+          ] do
+        assert :ok =
+                 Portal.Telemetry.handle_db_metric(
+                   [:portal, :repo, :job, :query],
+                   %{total_time: 1_000_000},
+                   %{result: {:error, error}, query: "INSERT INTO x", source: nil},
+                   @config
+                 )
+      end
+    end
+
+    test "tells rejected data apart from a failing database" do
+      type = &Portal.Telemetry.db_error_type/1
+
+      assert type.(%Postgrex.Error{postgres: %{code: :unique_violation, pg_code: "23505"}}) ==
+               "rejected_data"
+
+      assert type.(%Postgrex.Error{postgres: %{code: :disk_full, pg_code: "53100"}}) ==
+               "disk_full"
+
+      assert type.(%DBConnection.ConnectionError{message: "timeout"}) == "connection"
+      assert type.(:closed) == "other"
+    end
+
+    test "names only known operations" do
+      assert Portal.Telemetry.db_operation("INSERT INTO x VALUES ($1)") == "insert"
+      assert Portal.Telemetry.db_operation("  select 1") == "select"
+      assert Portal.Telemetry.db_operation("WITH x AS (SELECT 1) DELETE FROM y") == "other"
+      assert Portal.Telemetry.db_operation("begin") == "other"
+    end
+  end
+
+  describe "missing_cluster_nodes/2" do
+    test "counts expected nodes that are not connected" do
+      config = [adapter_config: [node_count: 5]]
+      assert Portal.Telemetry.missing_cluster_nodes(config, [:a@test]) == [3]
+      assert Portal.Telemetry.missing_cluster_nodes(config, List.duplicate(:a@test, 6)) == [0]
+    end
+
+    test "reports nothing without an expected count" do
+      assert Portal.Telemetry.missing_cluster_nodes([adapter_config: []], []) == []
+      assert Portal.Telemetry.missing_cluster_nodes([adapter: nil], []) == []
     end
   end
 
@@ -711,5 +1063,29 @@ defmodule Portal.TelemetryTest do
 
   defp metric_names do
     Enum.map(Portal.Telemetry.metrics(), & &1.name)
+  end
+
+  defp subject(account_id) do
+    %Portal.Authentication.Subject{
+      actor: nil,
+      account: %Portal.Account{id: account_id},
+      credential: nil,
+      expires_at: nil,
+      context: nil
+    }
+  end
+
+  defp attach_handler(%{event: event}) do
+    test_pid = self()
+    handler_id = "test-#{inspect(event)}-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler_id,
+      event,
+      fn event, measurements, _meta, _config -> send(test_pid, {event, measurements}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
   end
 end

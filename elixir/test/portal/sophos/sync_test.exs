@@ -47,7 +47,11 @@ defmodule Portal.Sophos.SyncTest do
     assert device.sophos_tenant_id == "57ca9a6b-885f-4e36-95ec-290548c26059"
     assert device.health_overall == "suspicious"
     assert device.health_services_status == "suspicious"
-    assert device.health_service_details == [%{"name" => "Sophos Endpoint Defense", "status" => "stopped"}]
+
+    assert device.health_service_details == [
+             %{"name" => "Sophos Endpoint Defense", "status" => "stopped"}
+           ]
+
     assert device.os_platform == "macOS"
     assert device.os_major_version == 15
     assert device.os_build == 1
@@ -86,8 +90,14 @@ defmodule Portal.Sophos.SyncTest do
           )
 
           case conn.query_params["pageFromKey"] do
-            nil -> Req.Test.json(conn, %{"items" => first_page, "pages" => %{"nextKey" => "key-2", "size" => 100}})
-            "key-2" -> Req.Test.json(conn, %{"items" => last_page, "pages" => %{"size" => 100}})
+            nil ->
+              Req.Test.json(conn, %{
+                "items" => first_page,
+                "pages" => %{"nextKey" => "key-2", "size" => 100}
+              })
+
+            "key-2" ->
+              Req.Test.json(conn, %{"items" => last_page, "pages" => %{"size" => 100}})
           end
       end
     end)
@@ -105,12 +115,13 @@ defmodule Portal.Sophos.SyncTest do
 
     tenant_id = provider.tenant_id
 
-    assert_received {:page_request, %{"pageSize" => "100", "view" => "full"} = first_params, ["Bearer jwt-1"],
-                     [^tenant_id]}
+    assert_received {:page_request, %{"pageSize" => "100", "view" => "full"} = first_params,
+                     ["Bearer jwt-1"], [^tenant_id]}
 
     refute Map.has_key?(first_params, "pageFromKey")
 
-    assert_received {:page_request, %{"pageFromKey" => "key-2", "pageSize" => "100", "view" => "full"}, _auth,
+    assert_received {:page_request,
+                     %{"pageFromKey" => "key-2", "pageSize" => "100", "view" => "full"}, _auth,
                      [^tenant_id]}
   end
 
@@ -228,13 +239,18 @@ defmodule Portal.Sophos.SyncTest do
   end
 
   defp stub_endpoints(endpoints) do
-    stub_api(fn conn -> Req.Test.json(conn, %{"items" => endpoints, "pages" => %{"size" => 100}}) end)
+    stub_api(fn conn ->
+      Req.Test.json(conn, %{"items" => endpoints, "pages" => %{"size" => 100}})
+    end)
   end
 
   defp stub_api(endpoints) do
     Req.Test.stub(APIClient, fn
-      %{request_path: "/api/v2/oauth2/token"} = conn -> Req.Test.json(conn, %{"access_token" => "jwt"})
-      conn -> endpoints.(conn)
+      %{request_path: "/api/v2/oauth2/token"} = conn ->
+        Req.Test.json(conn, %{"access_token" => "jwt"})
+
+      conn ->
+        endpoints.(conn)
     end)
   end
 end

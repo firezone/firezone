@@ -7,22 +7,23 @@ import uniffi.connlib.ClientTlsIdentity
 import uniffi.connlib.Event
 import uniffi.connlib.EventStream
 import uniffi.connlib.NoHandle
+import uniffi.connlib.ResetReason
 
 /**
  * Plays connlib for a debug launch: it reports the deployment the screenshot fixtures describe and
  * then goes quiet, so the app runs with no portal, no gateways and no TUN device.
  *
- * The service drives this through the same [TunnelSession] it drives a real session through, which
+ * The service drives this through the same [ConnlibSession] it drives a real session through, which
  * is what keeps its event loop, its notifications and its UI on the paths they ship with.
  */
 object MockSessionFactory : SessionFactory {
     override fun open(
         config: AndroidSessionConfig,
         tlsIdentity: ClientTlsIdentity?,
-    ): TunnelConnection = MockSession().let { TunnelConnection(it, it.eventStream) }
+    ): ConnlibConnection = MockSession().let { ConnlibConnection(it, it.eventStream) }
 }
 
-private class MockSession : TunnelSession {
+private class MockSession : ConnlibSession {
     private val events = Channel<Event>(Channel.UNLIMITED)
 
     init {
@@ -40,7 +41,7 @@ private class MockSession : TunnelSession {
         events.close()
     }
 
-    override fun reset(reason: String) = Unit
+    override fun reset(reason: ResetReason) = Unit
 
     override fun setAdditionalHostCandidates(ips: List<String>) = Unit
 

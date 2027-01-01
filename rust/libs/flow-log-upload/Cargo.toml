@@ -11,6 +11,7 @@ backoff = { workspace = true }
 base64 = { workspace = true, features = ["std"] }
 bytes = { workspace = true }
 flow-log-spool = { workspace = true }
+flow-log-writer = { workspace = true }
 http = { workspace = true }
 http-client = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -26,9 +27,9 @@ url = { workspace = true }
 windows-security = { workspace = true } # Locks the spool (Bearer tokens) to SYSTEM/Administrators.
 
 [dev-dependencies]
-filetime = { workspace = true }
-jiff = { workspace = true, features = ["std"] }
+jiff = { workspace = true }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
 
 [lints]
 workspace = true

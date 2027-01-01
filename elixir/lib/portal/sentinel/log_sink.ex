@@ -135,5 +135,4 @@ defmodule Portal.Sentinel.LogSink do
       "must be an Azure Monitor endpoint ending in .ingest.monitor.azure.com"
     end
   end
-
 end

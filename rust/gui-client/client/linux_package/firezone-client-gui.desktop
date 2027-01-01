@@ -1,0 +1,9 @@
+[Desktop Entry]
+Categories=Network;Security;
+Comment=Zero-trust access to your organization's resources
+Exec=firezone-client-gui
+Icon=firezone-client-gui
+Keywords=VPN;WireGuard;zero-trust;tunnel;
+Name=Firezone
+Terminal=false
+Type=Application

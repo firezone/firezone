@@ -81,7 +81,11 @@ defmodule PortalAPI.Schemas.Resource do
           type: :object,
           additionalProperties: false,
           example: %{
-            "device" => %{"field" => "actor_id", "op" => "eq", "value" => %{"subject" => "actor_id"}}
+            "device" => %{
+              "field" => "actor_id",
+              "op" => "eq",
+              "value" => %{"subject" => "actor_id"}
+            }
           },
           properties: %{
             device: %Schema{
@@ -168,8 +172,7 @@ defmodule PortalAPI.Schemas.Resource do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Resource,
-             internal: [:account_id, :inserted_at, :updated_at]}
+             for: Portal.Resource, internal: [:account_id, :inserted_at, :updated_at]}
     OpenApiSpex.schema(%{
       title: "Resource",
       description: "Resource",

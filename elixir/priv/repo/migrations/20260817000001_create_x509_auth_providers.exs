@@ -73,6 +73,7 @@ defmodule Portal.Repo.Migrations.CreateX509AuthProviders do
   def down do
     execute("DELETE FROM auth_providers WHERE type = 'x509'")
     drop(table(:x509_auth_providers))
+
     drop_if_exists(
       index(:auth_providers, [:account_id], name: :auth_providers_account_id_x509_index)
     )

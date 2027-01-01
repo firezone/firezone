@@ -67,6 +67,7 @@ defmodule Portal.SentinelOne.SyncTest do
     assert device.total_memory == 8192
     assert device.ad_user_principal_name == "jane@example.com"
     assert device.ad_computer_member_of == ["CN=Computers,DC=example,DC=com"]
+
     assert device.network_interfaces == [
              %{
                "id" => "225494730938493805",
@@ -107,13 +108,20 @@ defmodule Portal.SentinelOne.SyncTest do
 
     Req.Test.stub(APIClient, fn conn ->
       conn = Plug.Conn.fetch_query_params(conn)
-      send(test_pid, {:request, conn.query_params, Plug.Conn.get_req_header(conn, "authorization")})
+
+      send(
+        test_pid,
+        {:request, conn.query_params, Plug.Conn.get_req_header(conn, "authorization")}
+      )
 
       case conn.query_params["cursor"] do
         nil ->
           Req.Test.json(conn, %{
             "data" => first_page,
-            "pagination" => %{"nextCursor" => "YWdlbnRfaWQ6MjI1NDk0NzMwOTM4NDk0MDAw", "totalItems" => 1001}
+            "pagination" => %{
+              "nextCursor" => "YWdlbnRfaWQ6MjI1NDk0NzMwOTM4NDk0MDAw",
+              "totalItems" => 1001
+            }
           })
 
         "YWdlbnRfaWQ6MjI1NDk0NzMwOTM4NDk0MDAw" ->
@@ -170,9 +178,10 @@ defmodule Portal.SentinelOne.SyncTest do
 
     stub_agents([invalid_agent, valid_agent])
 
-    log = capture_log(fn ->
-      perform_job(Sync, sync_args(provider))
-    end)
+    log =
+      capture_log(fn ->
+        perform_job(Sync, sync_args(provider))
+      end)
 
     assert Repo.get_by!(Device, account_id: provider.account_id, uuid: valid_agent["uuid"])
     assert Repo.aggregate(Device, :count) == 1
@@ -195,6 +204,7 @@ defmodule Portal.SentinelOne.SyncTest do
     assert :ok = perform_job(Sync, sync_args(provider))
 
     assert Repo.aggregate(Device, :count) == 1
+
     assert Repo.get_by!(Device, account_id: provider.account_id, uuid: uuid).sentinelone_id ==
              "225494730938493999"
   end

@@ -117,7 +117,11 @@ defmodule Portal.Presence do
       account_id
       |> __MODULE__.Account.list()
       |> Enum.reduce(%{}, fn {id, %{metas: [meta | _]}}, acc ->
-        Enum.reduce(meta.site_ids, acc, &Map.update(&2, &1, MapSet.new([id]), fn ids -> MapSet.put(ids, id) end))
+        Enum.reduce(
+          meta.site_ids,
+          acc,
+          &Map.update(&2, &1, MapSet.new([id]), fn ids -> MapSet.put(ids, id) end)
+        )
       end)
     end
 
@@ -139,13 +143,18 @@ defmodule Portal.Presence do
     def diff_includes_actor?(%{joins: joins, leaves: leaves}, actor_id) do
       [joins, leaves]
       |> Enum.flat_map(&Map.values/1)
-      |> Enum.any?(fn %{metas: metas} -> Enum.any?(metas, &(Map.get(&1, :actor_id) == actor_id)) end)
+      |> Enum.any?(fn %{metas: metas} ->
+        Enum.any?(metas, &(Map.get(&1, :actor_id) == actor_id))
+      end)
     end
 
-    # Only for the deprecated `reuse_connection`, which a `/device/v1` device does not handle.
+    # Only for the deprecated `reuse_connection`, which no `/device/v7` device handles, a gateway
+    # token on it included.
     def fetch_gateway(account_id, gateway_id, site_id) do
       with false <- is_nil(site_id),
-           %{metas: [%{type: :gateway} = meta | _]} <- __MODULE__.Account.get(account_id, gateway_id),
+           %{metas: [%{type: :gateway} = meta | _]} <-
+             __MODULE__.Account.get(account_id, gateway_id),
+           false <- Map.get(meta, :unified_device, false),
            true <- site_id in meta.site_ids do
         {:ok, from_meta(gateway_id, account_id, meta)}
       else
@@ -244,18 +253,22 @@ defmodule Portal.Presence do
         find_by_address(account_id, :ipv6, ipv6_tuple)
       end
 
+      def topic(account_id), do: "presences:account_devices:" <> account_id
+
       # Every device holds tunnel addresses, so the lookup asks for one that
       # can be a device pool target rather than trusting the address alone.
+      # A gateway on `/device/v7` tracks no capabilities but can be one too.
       defp find_by_address(account_id, key, address) do
         account_id
         |> list()
         |> Enum.find_value(fn {device_id, %{metas: [meta | _]}} ->
-          if :tun in Devices.capabilities(meta) and Map.get(meta, key) == address,
+          if pool_target?(meta) and Map.get(meta, key) == address,
             do: {device_id, meta}
         end)
       end
 
-      def topic(account_id), do: "presences:account_devices:" <> account_id
+      defp pool_target?(meta),
+        do: :tun in Devices.capabilities(meta) or Map.get(meta, :unified_device, false)
     end
   end
 
@@ -318,14 +331,6 @@ defmodule Portal.Presence do
     """
 
     alias Portal.Relay
-
-    def send_metrics do
-      count = list() |> Enum.count()
-
-      :telemetry.execute([:portal, :relays], %{
-        online_relays_count: count
-      })
-    end
 
     def connect(%Relay{} = relay) do
       # Kill any existing connections with the same id to handle

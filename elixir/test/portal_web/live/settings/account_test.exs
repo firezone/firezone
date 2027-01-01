@@ -34,7 +34,11 @@ defmodule PortalWeb.Settings.AccountTest do
   end
 
   describe "usage" do
-    test "counts usage only after the socket connects", %{conn: conn, account: account, actor: actor} do
+    test "counts usage only after the socket connects", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       conn = authorize_conn(conn, actor)
 
       static = conn |> get(~p"/#{account}/settings/account") |> html_response(200)
@@ -88,7 +92,11 @@ defmodule PortalWeb.Settings.AccountTest do
       assert has_element?(lv, "#usage-actor-#{user.id}", "Active User")
       assert has_element?(lv, "#usage-actor-#{user.id}", laptop.name)
       refute has_element?(lv, "#usage-actor-#{user.id}", "Tablet")
-      assert has_element?(lv, "#usage-actor-#{user.id} a[href='/#{account.slug}/actors/#{user.id}']")
+
+      assert has_element?(
+               lv,
+               "#usage-actor-#{user.id} a[href='/#{account.slug}/actors/#{user.id}']"
+             )
 
       assert has_element?(lv, "#usage-actor-#{service_account.id}", "Runner Box")
       refute has_element?(lv, "#usage-actor-#{stale.id}")
@@ -118,14 +126,24 @@ defmodule PortalWeb.Settings.AccountTest do
       gateway_fixture(account: account, site: site)
       gateway_fixture(account: account, site: site)
       client = client_fixture(account: account)
-      Repo.insert!(%Portal.SiteDevice{account_id: account.id, site_id: site.id, device_id: client.id})
+
+      Repo.insert!(%Portal.SiteDevice{
+        account_id: account.id,
+        site_id: site.id,
+        device_id: client.id
+      })
+
       empty_site = site_fixture(account: account, name: "Branch")
 
       {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account/usage/sites")
 
       assert has_element?(lv, "#usage-site-#{site.id} td", "2")
       assert has_element?(lv, "#usage-site-#{empty_site.id} td", "0")
-      assert has_element?(lv, "#usage-site-#{site.id} a[href='/#{account.slug}/sites/#{site.id}']")
+
+      assert has_element?(
+               lv,
+               "#usage-site-#{site.id} a[href='/#{account.slug}/sites/#{site.id}']"
+             )
     end
 
     test "pages through long lists", %{conn: conn, account: account} do
@@ -184,6 +202,77 @@ defmodule PortalWeb.Settings.AccountTest do
     test "returns not found for an unknown item", %{conn: conn, account: account} do
       assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
         live(conn, ~p"/#{account}/settings/account/usage/devices")
+      end
+    end
+  end
+
+  describe "swag" do
+    setup %{conn: conn, actor: actor} do
+      %{conn: authorize_conn(conn, actor)}
+    end
+
+    @swag_params %{
+      "name" => "Ada Lovelace",
+      "address" => "1 Main St",
+      "city" => "Austin",
+      "state" => "TX",
+      "zip" => "78701",
+      "shirt_size" => "Men's L"
+    }
+
+    test "sends a swag request to support on paid plans", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      account = update_account(account, metadata: %{stripe: %{product_name: "Team"}})
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+
+      lv |> element("#request-swag", "Request swag") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/swag")
+      assert has_element?(lv, "#swag-form input[name='swag[name]'][value='#{actor.name}']")
+
+      lv |> form("#swag-form", swag: @swag_params) |> render_submit()
+
+      assert_patch(lv, ~p"/#{account}/settings/account")
+      refute has_element?(lv, "#swag-form")
+      assert render(lv) =~ "Request sent! Firezone support will email #{actor.email}"
+
+      assert_receive {:email, email}
+      assert email.to == [{"", "support@firezone.dev"}]
+      assert email.subject == "Swag request: #{account.name}"
+      assert email.reply_to == {actor.name, actor.email}
+      assert email.text_body =~ "Account: #{account.name} (#{account.id})"
+      assert email.text_body =~ "Plan: team"
+      assert email.text_body =~ "Ada Lovelace\n1 Main St\nAustin, TX 78701"
+      assert email.text_body =~ "T-shirt size: Men's L"
+    end
+
+    test "rejects an unknown shirt size", %{conn: conn, account: account} do
+      account = update_account(account, metadata: %{stripe: %{product_name: "Business"}})
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account/swag")
+
+      html =
+        render_submit(lv, "submit_swag", %{
+          "swag" => Map.put(@swag_params, "shirt_size", "Kids XS")
+        })
+
+      assert html =~ "is invalid"
+      assert has_element?(lv, "#swag-form")
+      refute_receive {:email, _email}
+    end
+
+    test "hides swag on the Starter plan", %{conn: conn, account: account} do
+      account = update_account(account, metadata: %{stripe: %{product_name: "Starter"}})
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+
+      refute has_element?(lv, "#request-swag")
+
+      render_submit(lv, "submit_swag", %{"swag" => @swag_params})
+      refute_receive {:email, _email}
+
+      assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
+        live(conn, ~p"/#{account}/settings/account/swag")
       end
     end
   end
@@ -257,11 +346,12 @@ defmodule PortalWeb.Settings.AccountTest do
       refute html =~ "Contact your account manager for plan changes."
     end
 
-    test "shows contact message instead of manage plan button for enterprise provisioned account", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
+    test "shows contact message instead of manage plan button for enterprise provisioned account",
+         %{
+           conn: conn,
+           account: account,
+           actor: actor
+         } do
       account =
         update_account(account, %{
           metadata: %{stripe: %{customer_id: "cus_test", product_name: "Enterprise"}}
@@ -291,12 +381,235 @@ defmodule PortalWeb.Settings.AccountTest do
     end
   end
 
+  describe "billing address" do
+    setup %{conn: conn, account: account, actor: actor} do
+      account =
+        update_account(account, %{
+          metadata: %{
+            stripe: %{
+              customer_id: "cus_#{account.id}",
+              subscription_id: "sub_test",
+              product_name: "Starter"
+            }
+          }
+        })
+
+      %{conn: authorize_conn(conn, actor), account: account}
+    end
+
+    @billing_address %{
+      "line1" => "1 Main St",
+      "city" => "Oakland",
+      "state" => "CA",
+      "postal_code" => "94607",
+      "country" => "US"
+    }
+
+    defp stub_stripe(lv, account, address) do
+      customer = %{"id" => account.metadata.stripe.customer_id, "address" => address}
+      path = "/v1/customers/#{customer["id"]}"
+
+      Portal.Mocks.Stripe.stub(
+        [
+          {"GET", path, 200, customer},
+          {"POST", path, 200, customer},
+          {"POST", "/v1/subscriptions/sub_test", 200, %{}}
+        ] ++ Portal.Mocks.Stripe.mock_create_billing_session_endpoint(account)
+      )
+
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+    end
+
+    test "collects a missing address before opening the portal", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, %{"country" => "US"})
+
+      refute has_element?(lv, "button[data-open-url-reserve]", "Manage plan")
+      lv |> element("button", "Manage plan") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
+      assert has_element?(lv, "#billing-address-form", "Your billing address is required")
+      assert has_element?(lv, "#billing-address-form[data-open-url-reserve]")
+      assert has_element?(lv, "#billing-address-form option[value='US'][selected]")
+
+      incomplete = Map.put(@billing_address, "postal_code", "")
+      html = lv |> form("#billing-address-form", billing_address: incomplete) |> render_submit()
+      assert html =~ "can&#39;t be blank"
+      assert_push_event(lv, "close_open_url", %{})
+
+      stub_stripe(lv, account, @billing_address)
+      lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
+      assert_push_event(lv, "open_url", %{url: url})
+      assert url =~ "billing.stripe.com"
+      assert_patch(lv, ~p"/#{account}/settings/account")
+
+      account = Portal.Repo.get!(Portal.Account, account.id)
+      assert account.metadata.stripe.billing_address.postal_code == "94607"
+    end
+
+    test "opens the portal directly when the address is complete", %{conn: conn, account: account} do
+      account =
+        update_account(account, metadata: %{stripe: %{billing_address: @billing_address}})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, @billing_address)
+
+      lv |> element("button[data-open-url-reserve]", "Manage plan") |> render_click()
+      assert_push_event(lv, "open_url", %{url: url})
+      assert url =~ "billing.stripe.com"
+      assert_patch(lv, ~p"/#{account}/settings/account")
+    end
+
+    test "confirms an address that only Stripe has", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, @billing_address)
+
+      lv |> element("button", "Manage plan") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
+      assert has_element?(lv, "#billing-address-form input[value='1 Main St']")
+      refute has_element?(lv, "#billing-address-form", "Your billing address is required")
+
+      lv |> form("#billing-address-form") |> render_submit()
+      assert_push_event(lv, "open_url", %{url: _url})
+      assert_patch(lv, ~p"/#{account}/settings/account")
+    end
+
+    test "asks again when Stripe no longer has the address", %{conn: conn, account: account} do
+      account =
+        update_account(account, metadata: %{stripe: %{billing_address: @billing_address}})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, nil)
+
+      lv |> element("button", "Manage plan") |> render_click()
+      assert_push_event(lv, "close_open_url", %{})
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address?continue=portal")
+    end
+
+    test "edits the address from the plan card", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      stub_stripe(lv, account, @billing_address)
+
+      lv |> element("button[title='Edit billing address']") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_address")
+
+      lv |> form("#billing-address-form", billing_address: @billing_address) |> render_submit()
+      assert_patch(lv, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "Oakland, CA 94607")
+      assert has_element?(lv, "dd", "United States of America")
+    end
+
+    test "edits the billing email from the plan card", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Portal.Mocks.Stripe.stub([{"POST", path, 200, %{"email" => "new@example.com"}}])
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+
+      lv |> element("button[title='Edit billing email']") |> render_click()
+      assert_patch(lv, ~p"/#{account}/settings/account/billing_email")
+
+      form = form(lv, "#billing-email-form", billing_email: %{billing_email: "nope"})
+      assert render_change(form) =~ "is an invalid email address"
+
+      lv
+      |> form("#billing-email-form", billing_email: %{billing_email: "new@example.com"})
+      |> render_submit()
+
+      assert_patch(lv, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "new@example.com")
+    end
+
+    test "shows Stripe errors in the form", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account/billing_email")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+      form = form(lv, "#billing-email-form", billing_email: %{billing_email: "new@example.com"})
+
+      Portal.Mocks.Stripe.stub([{"POST", path, 400, %{"error" => %{"param" => "email"}}}])
+      assert render_submit(form) =~ "is not a valid email address"
+
+      Portal.Mocks.Stripe.stub([{"POST", path, 400, %{"error" => %{}}}])
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert render_submit(form) =~ "Your changes could not be saved."
+      end)
+
+      assert has_element?(lv, "#billing-email-form input[value='new@example.com']")
+    end
+
+    test "explains the address only on the way to the portal", %{conn: conn, account: account} do
+      path = ~p"/#{account}/settings/account/billing_address"
+      message = "Your billing address is required to manage your Firezone plan."
+
+      {:ok, _lv, html} = live(conn, path)
+      refute html =~ message
+
+      {:ok, _lv, html} = live(conn, path <> "?continue=portal")
+      assert html =~ message
+    end
+
+    test "is read-only on the Enterprise plan", %{conn: conn, account: account} do
+      account =
+        update_account(account,
+          metadata: %{stripe: %{product_name: "Enterprise", billing_address: @billing_address}}
+        )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      assert has_element?(lv, "dd", "Oakland, CA 94607")
+      refute has_element?(lv, "button[title^='Edit billing']")
+
+      for path <- ["billing_address", "billing_email"] do
+        assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
+          live(conn, "/#{account.slug}/settings/account/#{path}")
+        end
+      end
+    end
+
+    test "shows an error when Stripe is unavailable", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      Portal.Mocks.Stripe.stub([{"GET", path, 400, %{"error" => %{}}}])
+      Req.Test.allow(Portal.Billing.Stripe.APIClient, self(), lv.pid)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        lv |> element("button", "Manage plan") |> render_click()
+      end)
+
+      assert render(lv) =~ "Billing is temporarily unavailable"
+      assert_push_event(lv, "close_open_url", %{})
+    end
+
+    test "is not available without billing", %{conn: conn, account: account} do
+      account = update_account(account, metadata: %{stripe: %{customer_id: nil}})
+
+      assert_raise PortalWeb.LiveErrors.NotFoundError, fn ->
+        live(conn, ~p"/#{account}/settings/account/billing_address")
+      end
+    end
+  end
+
   describe "index (default action)" do
     test "renders account settings page with account slug", %{
       conn: conn,
       account: account,
       actor: actor
     } do
+      {:ok, _lv, html} =
+        conn
+        |> authorize_conn(actor)
+        |> live(~p"/#{account}/settings/account")
+
+      assert html =~ account.slug
+    end
+
+    test "renders for an account without billing data", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      Portal.Repo.query!("UPDATE accounts SET metadata = '{}' WHERE id = $1", [
+        Ecto.UUID.dump!(account.id)
+      ])
+
       {:ok, _lv, html} =
         conn
         |> authorize_conn(actor)
@@ -520,7 +833,11 @@ defmodule PortalWeb.Settings.AccountTest do
   end
 
   describe "edit account name" do
-    test "renders account name on the settings page", %{conn: conn, account: account, actor: actor} do
+    test "renders account name on the settings page", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       {:ok, _lv, html} =
         conn
         |> authorize_conn(actor)
@@ -535,8 +852,9 @@ defmodule PortalWeb.Settings.AccountTest do
         |> authorize_conn(actor)
         |> live(~p"/#{account}/settings/account")
 
-      html = render_click(lv, "open_edit_account")
-      assert html =~ "Edit Account"
+      refute has_element?(lv, "#account-form")
+      render_click(lv, "open_edit_account")
+      assert has_element?(lv, "#account-form")
     end
 
     test "validates name length", %{conn: conn, account: account, actor: actor} do
@@ -571,8 +889,7 @@ defmodule PortalWeb.Settings.AccountTest do
 
       html = render(lv)
       assert html =~ new_name
-      # Panel slides back off-screen after save (translate-x-full = hidden)
-      assert html =~ "translate-x-full"
+      refute has_element?(lv, "#account-form")
     end
   end
 
@@ -812,7 +1129,10 @@ defmodule PortalWeb.Settings.AccountTest do
 
   describe "delete account" do
     setup do
-      Portal.Config.put_env_override(:portal, Portal.Mailer.InternalEmail, recipient: "feedback@example.com")
+      Portal.Config.put_env_override(:portal, Portal.Mailer.InternalEmail,
+        recipient: "feedback@example.com"
+      )
+
       :ok
     end
 
@@ -883,6 +1203,54 @@ defmodule PortalWeb.Settings.AccountTest do
       assert length(recipients) == 2
       assert email.subject == "Firezone Account Scheduled for Deletion"
       assert email.text_body =~ Calendar.strftime(account.scheduled_deletion_at, "%B %-d, %Y")
+    end
+
+    test "a disabled account stays disabled when its deletion is canceled", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      conn = authorize_conn(conn, actor)
+      update_account(account, is_disabled: true, disabled_reason: "Stripe subscription deleted")
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+
+      lv |> element("button", "Delete account") |> render_click()
+      render_click(lv, "update_slug_confirmation", %{"slug_confirmation" => account.slug})
+
+      lv
+      |> form("#delete-account-form", %{slug_confirmation: account.slug})
+      |> render_submit()
+
+      assert fetch_account!(account.id).scheduled_deletion_at
+
+      lv |> element("button", "Cancel deletion") |> render_click()
+
+      account = fetch_account!(account.id)
+      assert account.is_disabled
+      assert account.disabled_reason == "Stripe subscription deleted"
+      refute account.scheduled_deletion_at
+    end
+
+    test "deletion is unavailable during a region transfer", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
+      conn = authorize_conn(conn, actor)
+
+      update_account(account,
+        is_disabled: true,
+        disabled_reason: Portal.Account.region_transfer_reason()
+      )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account}/settings/account")
+      refute has_element?(lv, "button", "Delete account")
+
+      render_click(lv, "update_slug_confirmation", %{"slug_confirmation" => account.slug})
+      render_click(lv, "delete_account")
+
+      refute fetch_account!(account.id).scheduled_deletion_at
     end
 
     test "prompts for feedback after scheduling deletion", %{
@@ -974,7 +1342,8 @@ defmodule PortalWeb.Settings.AccountTest do
       account: account,
       actor: actor
     } do
-      scheduled_deletion_at = DateTime.utc_now() |> DateTime.add(7, :day) |> DateTime.truncate(:second)
+      scheduled_deletion_at =
+        DateTime.utc_now() |> DateTime.add(7, :day) |> DateTime.truncate(:second)
 
       account =
         update_account(account,
@@ -984,7 +1353,9 @@ defmodule PortalWeb.Settings.AccountTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       {:ok, lv, _html} =
@@ -995,6 +1366,7 @@ defmodule PortalWeb.Settings.AccountTest do
       html = render_click(lv, "cancel_account_deletion")
 
       account = fetch_account!(account.id)
+
       [scheduled_job] =
         jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id)
 
@@ -1056,7 +1428,10 @@ defmodule PortalWeb.Settings.AccountTest do
       account = fetch_account!(account.id)
       refute account.is_disabled
       refute account.scheduled_deletion_at
-      assert jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id) == []
+
+      assert jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id) ==
+               []
+
       assert collect_queued_emails(account.id) == []
     end
 
@@ -1077,7 +1452,10 @@ defmodule PortalWeb.Settings.AccountTest do
       account = fetch_account!(account.id)
       refute account.is_disabled
       refute account.scheduled_deletion_at
-      assert jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id) == []
+
+      assert jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id) ==
+               []
+
       assert collect_queued_emails(account.id) == []
     end
 
@@ -1093,7 +1471,9 @@ defmodule PortalWeb.Settings.AccountTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       subject = subject_fixture(account: account, actor: actor)
@@ -1106,6 +1486,7 @@ defmodule PortalWeb.Settings.AccountTest do
 
       refute first_account.scheduled_deletion_at
       refute second_account.scheduled_deletion_at
+
       [scheduled_job] =
         jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id)
 
@@ -1126,7 +1507,9 @@ defmodule PortalWeb.Settings.AccountTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       subject = subject_fixture(account: account, actor: actor)
@@ -1160,7 +1543,9 @@ defmodule PortalWeb.Settings.AccountTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       assert {:error, :unauthorized} =
@@ -1181,7 +1566,9 @@ defmodule PortalWeb.Settings.AccountTest do
   defp feedback_emails(account_id) do
     account_id
     |> collect_queued_emails()
-    |> Enum.filter(&({nil, "feedback@example.com"} in &1.to or {"", "feedback@example.com"} in &1.to))
+    |> Enum.filter(
+      &({nil, "feedback@example.com"} in &1.to or {"", "feedback@example.com"} in &1.to)
+    )
   end
 
   defp count_rows(html) do

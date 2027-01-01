@@ -229,21 +229,35 @@ defmodule Portal.PolicyTest do
       assert %{resource: ["does not exist"]} = errors_on(changeset)
     end
   end
+
   describe "changeset/1 postures" do
     test "stores a valid tree" do
       changeset =
         %Policy{}
-        |> cast(%{postures: %{"field" => "intune.compliance_state", "op" => "is", "value" => "compliant"}}, [:postures])
+        |> cast(
+          %{
+            postures: %{
+              "field" => "intune.compliance_state",
+              "op" => "is",
+              "value" => "compliant"
+            }
+          },
+          [:postures]
+        )
         |> Policy.changeset()
 
-      assert %Portal.Policies.Postures{expr: %Portal.Policies.Postures.Leaf{provider: :intune}} = get_change(changeset, :postures)
+      assert %Portal.Policies.Postures{expr: %Portal.Policies.Postures.Leaf{provider: :intune}} =
+               get_change(changeset, :postures)
+
       assert changeset.valid?
     end
 
     test "reports an invalid tree on postures" do
       changeset =
         %Policy{}
-        |> cast(%{postures: %{"field" => "intune.nope", "op" => "is", "value" => "x"}}, [:postures])
+        |> cast(%{postures: %{"field" => "intune.nope", "op" => "is", "value" => "x"}}, [
+          :postures
+        ])
         |> Policy.changeset()
 
       assert %{postures: ["field: intune has no field nope"]} = errors_on(changeset)
@@ -253,7 +267,12 @@ defmodule Portal.PolicyTest do
       map = %{
         "and" => [
           %{"field" => "firezone.hostname", "op" => "is", "value" => "laptop"},
-          %{"field" => "intune.last_sync_at", "op" => "within_last", "value" => "PT24H", "rows" => "all"}
+          %{
+            "field" => "intune.last_sync_at",
+            "op" => "within_last",
+            "value" => "PT24H",
+            "rows" => "all"
+          }
         ]
       }
 

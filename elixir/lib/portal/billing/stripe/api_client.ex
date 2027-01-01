@@ -24,6 +24,22 @@ defmodule Portal.Billing.Stripe.APIClient do
     request(api_token, :post, "customers/#{customer_id}", body)
   end
 
+  def update_customer_email(api_token, customer_id, email) do
+    body = URI.encode_query(%{"email" => email}, :www_form)
+    request(api_token, :post, "customers/#{customer_id}", body)
+  end
+
+  # Stripe rejects the update when it cannot find a tax location for the address.
+  def update_customer_address(api_token, customer_id, address) do
+    body =
+      for {key, value} <- address, into: %{"tax[validate_location]" => "immediately"} do
+        {"address[#{key}]", value || ""}
+      end
+      |> URI.encode_query(:www_form)
+
+    request(api_token, :post, "customers/#{customer_id}", body)
+  end
+
   def fetch_customer(api_token, customer_id) do
     request(api_token, :get, "customers/#{customer_id}")
   end
@@ -85,6 +101,16 @@ defmodule Portal.Billing.Stripe.APIClient do
     request(api_token, :post, "subscriptions", body)
   end
 
+  def enable_automatic_tax(api_token, subscription_id) do
+    body =
+      URI.encode_query(
+        %{"automatic_tax[enabled]" => true, "proration_behavior" => "none"},
+        :www_form
+      )
+
+    request(api_token, :post, "subscriptions/#{subscription_id}", body)
+  end
+
   def fetch_promotion_code(api_token, code) do
     query = URI.encode_query(%{"code" => code, "limit" => 1}, :www_form)
 
@@ -140,7 +166,12 @@ defmodule Portal.Billing.Stripe.APIClient do
 
     case request(api_token, :get, "invoiceitems?#{query}") do
       {:ok, %{"has_more" => true, "data" => data}} ->
-        list_all_customer_invoice_items(api_token, customer_id, List.last(data)["id"], acc ++ data)
+        list_all_customer_invoice_items(
+          api_token,
+          customer_id,
+          List.last(data)["id"],
+          acc ++ data
+        )
 
       {:ok, %{"has_more" => false, "data" => data}} ->
         {:ok, acc ++ data}
@@ -220,7 +251,9 @@ defmodule Portal.Billing.Stripe.APIClient do
     end
   end
 
-  defp retryable?(%Req.TransportError{reason: reason}), do: reason in [:timeout, :econnrefused, :closed]
+  defp retryable?(%Req.TransportError{reason: reason}),
+    do: reason in [:timeout, :econnrefused, :closed]
+
   defp retryable?(_exception), do: false
 
   defp idempotency_key_header(:post, opts),

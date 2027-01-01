@@ -23,6 +23,9 @@ public final class Store: ObservableObject {
   /// The actor the portal named in `init`, `nil` until it arrives.
   @Published private(set) var actorName: String?
 
+  /// Whether the running tunnel uses the token of the machine rather than of this user.
+  private(set) var usesMachineToken = false
+
   /// The client certificate the settings screen can display.
   @Published private(set) var deviceTrustCertificateSummary: DeviceTrustCertificateSummary?
   @Published private(set) var favorites: Favorites
@@ -109,6 +112,9 @@ public final class Store: ObservableObject {
   /// The app-side log directory; nil when the app group container is unavailable.
   private let logDirectory: URL?
 
+  /// Where the signed-in user's token is kept, for the tunnel to load it from.
+  private let tokenLocation: Token.Location
+
   // Task consuming VPN status updates; its presence means observers are active.
   private var vpnStatusTask: CancellableTask?
 
@@ -122,12 +128,14 @@ public final class Store: ObservableObject {
       x509CertificateSource: X509CertificateSource? = nil,
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
-      userDefaults: UserDefaults = .standard
+      userDefaults: UserDefaults = .standard,
+      tokenLocation: Token.Location = .user
     ) {
+      let configuration = configuration ?? Configuration()
       let sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
 
-      self.configuration = configuration ?? Configuration.shared
+      self.configuration = configuration
       self.updateChecker =
         updateChecker
         ?? UpdateChecker(
@@ -141,6 +149,7 @@ public final class Store: ObservableObject {
       self.x509CertificateSource = x509CertificateSource
       self.logDirectory = logDirectory
       self.userDefaults = userDefaults
+      self.tokenLocation = tokenLocation
       self.favorites = Favorites(userDefaults: userDefaults)
       self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
       self.postInit()
@@ -153,15 +162,17 @@ public final class Store: ObservableObject {
       x509CertificateSource: X509CertificateSource? = nil,
       logDirectory: URL? = SharedAccess.logFolderURL,
       // swiftlint:disable:next no_userdefaults_standard
-      userDefaults: UserDefaults = .standard
+      userDefaults: UserDefaults = .standard,
+      tokenLocation: Token.Location = .user
     ) {
-      self.configuration = configuration ?? Configuration.shared
+      self.configuration = configuration ?? Configuration()
       self.sessionNotification =
         sessionNotification ?? SessionNotification(userDefaults: userDefaults)
       self.tunnelManagerFactory = tunnelManagerFactory
       self.x509CertificateSource = x509CertificateSource
       self.logDirectory = logDirectory
       self.userDefaults = userDefaults
+      self.tokenLocation = tokenLocation
       self.favorites = Favorites(userDefaults: userDefaults)
       self.shownAlertIds = Set(userDefaults.stringArray(forKey: "shownAlertIds") ?? [])
       self.postInit()
@@ -223,7 +234,7 @@ public final class Store: ObservableObject {
     // instance a UI test ends, and the revived copy races the next test's launch.
     if !MockRun.isActive {
       do {
-        try await LaunchAgentManager.syncKeepAppRunning()
+        try await LaunchAgentManager.syncLaunchAgents()
       } catch {
         Log.error(error)
       }
@@ -319,6 +330,7 @@ public final class Store: ObservableObject {
   }
 
   private func handleVPNStatusChange(newVPNStatus: NEVPNStatus) async throws {
+    let isInitialStatus = self.vpnStatus == nil
     self.vpnStatus = newVPNStatus
 
     if newVPNStatus == .connected {
@@ -344,7 +356,7 @@ public final class Store: ObservableObject {
 
             switch DisconnectError(error) {
             case .connlib(let code, let reason, let id):
-              // Every `ConnlibError` is worded for the user, so it is product copy rather than
+              // Every `Connlib.Error` is worded for the user, so it is product copy rather than
               // a diagnostic and must not be reported as telemetry.
               Log.info(reason)
 
@@ -365,10 +377,27 @@ public final class Store: ObservableObject {
               // The system started the tunnel while signed out.
               Log.info(error.localizedDescription)
             case .packetTunnelProvider(.providerConfigurationIsInvalid),
-              .packetTunnelProvider(.firezoneIdIsInvalid),
-              .unknown:
+              .packetTunnelProvider(.firezoneIdIsInvalid):
               // Not worded for the user, so only reported, which is how we learn about new ones.
               Log.error(error)
+            case .unknown:
+              let nsError = error as NSError
+              Log.info("Tunnel stopped with \(nsError.domain) code \(nsError.code)")
+              Log.error(error)
+
+              // When the app launches, macOS still returns the error of the last attempt.
+              guard !isInitialStatus else { return }
+              // Being offline is common and nothing that reinstalling fixes.
+              guard
+                nsError.domain != NEVPNConnectionErrorDomain
+                  || nsError.code != NEVPNConnectionError.noNetworkAvailable.rawValue
+              else { return }
+
+              Task { @MainActor in
+                self.sessionNotification.showDisconnectedNotification(
+                  "Firezone couldn't connect. Try again or reinstall Firezone if the issue persists.",
+                  requiresSignIn: false)
+              }
             }
           }
         } catch {
@@ -382,6 +411,16 @@ public final class Store: ObservableObject {
         self.systemExtensionStatus = try await systemExtensionManager.check()
       }
     #endif
+
+    // A configuration that was only just installed is invalid for a moment too.
+    if vpnStatus == .invalid,
+      try await VPNConfigurationManager.load(using: tunnelManagerFactory) == nil
+    {
+      Log.info("The VPN configuration was removed")
+      vpnConfigurationManager = nil
+      // Lets the observers be set up for the next configuration.
+      vpnStatusTask = nil
+    }
   }
 
   /// Runs the throwing startup steps with exponential backoff on CancellationError.
@@ -432,8 +471,7 @@ public final class Store: ObservableObject {
       "Startup sequence gave up after \(maxAttempts) attempts due to repeated cancellation")
 
     // Transition to a recoverable UI state instead of leaving the user on a spinner.
-    // GrantVPNView is shown when systemExtensionStatus == .needsInstall or vpnStatus == .invalid,
-    // and it has buttons to manually retry installation.
+    // SetupView (macOS) and GrantVPNView (iOS) have buttons to manually retry installation.
     #if os(macOS)
       if self.systemExtensionStatus == nil {
         self.systemExtensionStatus = .needsInstall
@@ -446,6 +484,16 @@ public final class Store: ObservableObject {
 
   private func initNotifications() async {
     self.decision = await self.sessionNotification.loadAuthorizationStatus()
+
+    #if os(macOS)
+      // The setup screen asks for permission, but it is optional there, and a Mac set up
+      // through MDM never shows that screen.
+      guard decision == .notDetermined, vpnConfigurationManager != nil,
+        systemExtensionStatus != .needsInstall
+      else { return }
+
+      do { try await grantNotifications() } catch { Log.error(error) }
+    #endif
   }
 
   private func initSystemExtension() async throws {
@@ -487,8 +535,6 @@ public final class Store: ObservableObject {
           do {
             try IPCClient.start(
               session: session,
-              token: nil,
-              signInSettings: nil,
               identityReference: identityReference()
             )
           } catch { Log.error(error) }
@@ -550,8 +596,6 @@ public final class Store: ObservableObject {
 
       try IPCClient.start(
         session: session,
-        token: nil,
-        signInSettings: nil,
         identityReference: identityReference()
       )
     }
@@ -687,6 +731,17 @@ public final class Store: ObservableObject {
     self.decision = try await sessionNotification.askUserForNotificationPermissions()
   }
 
+  /// Stops the tunnel because the app quits. One on the machine's token isn't this user's
+  /// to stop, for example when they log out.
+  public func stopOnTermination() {
+    guard !usesMachineToken else {
+      Log.info("Leaving the tunnel up, it uses the machine token")
+      return
+    }
+
+    requestStop()
+  }
+
   public func requestStop() {
     // No manager or no session is no tunnel, which is where stopping was headed anyway.
     guard let session = try? manager().session() else { return }
@@ -702,16 +757,14 @@ public final class Store: ObservableObject {
     shownAlertIds.removeAll()
     userDefaults.removeObject(forKey: "shownAlertIds")
 
-    // Bring the tunnel up and send it a token to start
     guard let session = try manager().session() else {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
-    try IPCClient.start(
-      session: session,
-      token: token,
-      signInSettings: signInSettings,
-      identityReference: identityReference()
-    )
+    if var token = Token(token) {
+      token.signInSettings = signInSettings
+      try token.save(to: tokenLocation)
+    }
+    try IPCClient.start(session: session, identityReference: identityReference())
 
     configuration.signedInWith = signInSettings
   }
@@ -743,6 +796,7 @@ public final class Store: ObservableObject {
     guard let session = try manager().session() else {
       throw VPNConfigurationManagerError.managerNotInitialized
     }
+    try Token.delete(from: tokenLocation)
     try await IPCClient.signOut(session: session)
 
     configuration.signedInWith = nil
@@ -926,7 +980,8 @@ public final class Store: ObservableObject {
     resourceList = ResourceList.loading
     tunnelStateHash = Data()
     actorName = nil
-    Log.setStreamingActive(false)
+    usesMachineToken = false
+    Log.setStreamingCheck { false }
   }
 
   #if os(iOS)
@@ -978,7 +1033,8 @@ public final class Store: ObservableObject {
       }
 
       tunnelStateHash = stateHash
-      Log.setStreamingActive(state.isLogStreamingActive)
+      Log.setStreamingCheck { [isActive = state.isLogStreamingActive] in isActive }
+      usesMachineToken = state.usesMachineToken
 
       if let resources = state.resources {
         resourceList = ResourceList.loaded(resources)

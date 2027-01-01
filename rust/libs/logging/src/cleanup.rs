@@ -395,7 +395,7 @@ mod tests {
         file.write_all(&vec![b'x'; size_bytes]).unwrap();
         if let Some(age) = age {
             let old_time = SystemTime::now() - age;
-            filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(old_time))
+            file.set_times(fs::FileTimes::new().set_modified(old_time))
                 .unwrap();
         }
         path

@@ -180,5 +180,4 @@ defmodule Portal.PolicyAuthorizationFixtures do
       Map.put(attrs, :expires_at, DateTime.add(DateTime.utc_now(), -3600, :second))
     )
   end
-
 end

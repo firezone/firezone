@@ -26,7 +26,7 @@ config :portal, Portal.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   # Support parallel test cases while leaving room for the other pools and
   # replication connections under PostgreSQL's default connection limit.
-  pool_size: min(System.schedulers_online() * 2, 12),
+  pool_size: min(System.schedulers_online() * 2, 24),
   queue_target: 1000
 
 for repo <- [
@@ -145,6 +145,7 @@ config :portal, Portal.Sentinel.APIClient,
     plug: {Req.Test, Portal.Sentinel.APIClient},
     retry: false
   ]
+
 config :portal, Portal.S3.APIClient,
   req_opts: [
     plug: {Req.Test, Portal.S3.APIClient},
@@ -190,6 +191,12 @@ config :portal, Portal.OTLP.MetricsExporter,
 config :portal, Portal.OTLP.TracesExporter,
   req_opts: [
     plug: {Req.Test, Portal.OTLP.TracesExporter},
+    retry: false
+  ]
+
+config :portal, Portal.Azure.KeyVault,
+  req_opts: [
+    plug: {Req.Test, Portal.Azure.KeyVault},
     retry: false
   ]
 
@@ -290,18 +297,17 @@ config :portal, :gateway_session_queue, enabled: false
 config :portal, :policy_authorization_queue, enabled: false
 config :portal, :revocation_endpoint_queue, enabled: false
 
-config :portal, Portal.OSReleases, reload_every: false
-
 config :portal, Portal.OSReleases.Sync,
   req_opts: [
     plug: {Req.Test, Portal.OSReleases.Sync},
     retry: false
   ]
 
-config :portal, Portal.ComponentVersions,
-  fetch_from_url: false,
+config :portal, Portal.TableCache, enabled: false
+
+config :portal, Portal.ComponentReleases,
   req_opts: [
-    plug: {Req.Test, Portal.ComponentVersions},
+    plug: {Req.Test, Portal.ComponentReleases},
     retry: false
   ],
   versions: [
@@ -330,6 +336,14 @@ config :portal, Portal.Crl.Sync,
     retry: false,
     plug: {Req.Test, Portal.Crl.Sync}
   ]
+
+# Tests never reach the network, so the SSRF check must not look up their fake hosts in DNS.
+config :portal, Portal.Req.SSRFProtection,
+  resolver: fn
+    ~c"localhost", :inet -> {:ok, [{127, 0, 0, 1}]}
+    _host, :inet -> {:ok, [{8, 8, 8, 8}]}
+    _host, :inet6 -> {:error, :nxdomain}
+  end
 
 config :portal, Portal.OAuth.ClientMetadata,
   req_opts: [
@@ -448,6 +462,10 @@ config :portal, PortalAPI.Plugs.IngestionRateLimit,
   refill_rate: 100_000,
   capacity: 1_000_000
 
+config :portal,
+  otel_ingest_jwt_private_key:
+    "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1DNENBUUF3QlFZREsyVndCQ0lFSUZYellNWTBXekx0QmlrRkI4c2k2UkFaVjE1djB3UGhhajNQeDZLVlhXM1YKLS0tLS1FTkQgUFJJVkFURSBLRVktLS0tLQo="
+
 config :portal, PortalWeb.Plugs.PutSecurityHeaders,
   csp_policy: [
     "default-src 'self' https://firezone.statuspage.io",
@@ -460,7 +478,7 @@ config :portal, PortalWeb.Plugs.PutSecurityHeaders,
   ]
 
 config :portal, :constant_execution_time, 1
-config :portal, PortalAPI.Client.Channel.Shared, device_lookup_constant_time: 1
+config :portal, PortalAPI.Client.Protocol, device_lookup_constant_time: 1
 config :portal, :pending_verification_timeout, 1_000
 
 ###############################

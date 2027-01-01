@@ -67,8 +67,7 @@ defmodule Portal.Okta.WebhookSync do
 
   defp apply_change(directory, "user", user_id) do
     Logger.info("Applying Okta user event", okta_directory_id: directory.id, user_id: user_id)
-    client = APIClient.new(directory)
-    access_token = Okta.Sync.get_access_token!(client, directory)
+    {client, access_token} = Okta.Sync.get_access_token!(APIClient.new(directory), directory)
     synced_at = DateTime.utc_now()
 
     # Org-wide events name users the API service app may not be allowed to
@@ -82,8 +81,7 @@ defmodule Portal.Okta.WebhookSync do
 
   defp apply_change(directory, "group", group_id) do
     Logger.info("Applying Okta group event", okta_directory_id: directory.id, group_id: group_id)
-    client = APIClient.new(directory)
-    access_token = Okta.Sync.get_access_token!(client, directory)
+    {client, access_token} = Okta.Sync.get_access_token!(APIClient.new(directory), directory)
     synced_at = DateTime.utc_now()
     group = Database.get_group(directory.account_id, directory.id, group_id)
 

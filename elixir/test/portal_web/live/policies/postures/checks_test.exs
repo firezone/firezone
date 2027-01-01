@@ -8,7 +8,10 @@ defmodule PortalWeb.Policies.Postures.ChecksTest do
     for check <- Checks.all() do
       assert {:ok, postures} = Postures.cast(check.expansion), "#{check.name} does not parse"
       assert Postures.to_map(postures) == check.expansion
-      assert providers(check.expansion) == Enum.sort(check.providers), "#{check.name} lists the wrong providers"
+
+      assert providers(check.expansion) == Enum.sort(check.providers),
+             "#{check.name} lists the wrong providers"
+
       assert check.platforms != []
     end
   end
@@ -42,7 +45,11 @@ defmodule PortalWeb.Policies.Postures.ChecksTest do
              %{
                "or" => [
                  %{"field" => "intune.is_encrypted", "op" => "is", "value" => true},
-                 %{"field" => "intune.attestation_bit_locker_enabled", "op" => "is", "value" => true},
+                 %{
+                   "field" => "intune.attestation_bit_locker_enabled",
+                   "op" => "is",
+                   "value" => true
+                 },
                  %{"field" => "iru.filevault_enabled", "op" => "is", "value" => true}
                ]
              }
@@ -62,8 +69,14 @@ defmodule PortalWeb.Policies.Postures.ChecksTest do
     assert Checks.fetch("bogus") == :error
   end
 
-  defp providers(%{"field" => field}), do: [field |> String.split(".") |> hd() |> String.to_existing_atom()]
+  defp providers(%{"field" => field}),
+    do: [field |> String.split(".") |> hd() |> String.to_existing_atom()]
+
   defp providers(%{"not" => node}), do: providers(node)
-  defp providers(%{"and" => nodes}), do: nodes |> Enum.flat_map(&providers/1) |> Enum.uniq() |> Enum.sort()
-  defp providers(%{"or" => nodes}), do: nodes |> Enum.flat_map(&providers/1) |> Enum.uniq() |> Enum.sort()
+
+  defp providers(%{"and" => nodes}),
+    do: nodes |> Enum.flat_map(&providers/1) |> Enum.uniq() |> Enum.sort()
+
+  defp providers(%{"or" => nodes}),
+    do: nodes |> Enum.flat_map(&providers/1) |> Enum.uniq() |> Enum.sort()
 end

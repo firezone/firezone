@@ -131,7 +131,7 @@ defmodule PortalWeb.UserpassController do
         :headless_client ->
           provider.client_session_lifetime_secs || schema.default_client_session_lifetime_secs()
 
-        :portal ->
+        t when t in [:portal, :reauth] ->
           provider.portal_session_lifetime_secs || schema.default_portal_session_lifetime_secs()
 
         :oauth ->
@@ -152,16 +152,22 @@ defmodule PortalWeb.UserpassController do
           expires_at
         )
 
+      :reauth ->
+        with :ok <- PortalWeb.Reauthentication.ensure_same_actor(conn, actor) do
+          Portal.Authentication.create_portal_session(actor, provider.id, context, expires_at)
+        end
+
       :gui_client ->
         attrs = %{
           secret_nonce: params["nonce"],
+          nonce_hash: params["nonce_hash"],
           account_id: actor.account_id,
           actor_id: actor.id,
           auth_provider_id: provider.id,
           expires_at: expires_at
         }
 
-        Portal.Authentication.create_interactive_client_token(attrs)
+        Portal.Authentication.create_gui_client_token(attrs)
 
       :headless_client ->
         attrs = %{
@@ -196,6 +202,12 @@ defmodule PortalWeb.UserpassController do
     )
   end
 
+  # Context: :reauth
+  # Replace the session with the new one, and go back to the change.
+  defp signed_in(conn, :reauth, account, actor, session, params) do
+    PortalWeb.Reauthentication.signed_in(conn, account, actor, session, params)
+  end
+
   # Context: :gui_client
   # Store a cookie and redirect to client handler which redirects to the final URL based on platform
   defp signed_in(conn, :gui_client, account, actor, token, params) do
@@ -205,7 +217,7 @@ defmodule PortalWeb.UserpassController do
       actor.name,
       actor.email,
       token,
-      params["state"]
+      params
     )
   end
 
@@ -253,6 +265,12 @@ defmodule PortalWeb.UserpassController do
     redirect_for_error(conn, error, path)
   end
 
+  defp handle_error(conn, {:error, :reauthentication_actor_mismatch}, params) do
+    error = PortalWeb.Reauthentication.actor_mismatch_message()
+    path = ~p"/#{params["account_id_or_slug"]}/sign_in?#{Map.take(params, ["as", "redirect_to"])}"
+    redirect_for_error(conn, error, path)
+  end
+
   defp handle_error(conn, true, params) do
     error =
       "This account is temporarily suspended from client authentication " <>
@@ -283,6 +301,7 @@ defmodule PortalWeb.UserpassController do
   end
 
   defp context_type(%{"as" => "oauth"}), do: :oauth
+  defp context_type(%{"as" => "reauth"}), do: :reauth
   defp context_type(%{"as" => "client"}), do: :gui_client
   defp context_type(%{"as" => "gui-client"}), do: :gui_client
   defp context_type(%{"as" => "headless-client"}), do: :headless_client

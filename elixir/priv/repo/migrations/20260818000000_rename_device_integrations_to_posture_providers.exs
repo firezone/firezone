@@ -10,13 +10,21 @@ defmodule Portal.Repo.Migrations.RenameDeviceIntegrationsToPostureProviders do
 
     execute("ALTER INDEX intune_integrations_pkey RENAME TO intune_posture_providers_pkey")
 
-    execute("ALTER TABLE posture_providers RENAME CONSTRAINT device_integrations_account_id_fkey TO posture_providers_account_id_fkey")
+    execute(
+      "ALTER TABLE posture_providers RENAME CONSTRAINT device_integrations_account_id_fkey TO posture_providers_account_id_fkey"
+    )
 
-    execute("ALTER TABLE intune_posture_providers RENAME CONSTRAINT intune_integrations_account_id_fkey TO intune_posture_providers_account_id_fkey")
+    execute(
+      "ALTER TABLE intune_posture_providers RENAME CONSTRAINT intune_integrations_account_id_fkey TO intune_posture_providers_account_id_fkey"
+    )
 
-    execute("ALTER TABLE intune_posture_providers RENAME CONSTRAINT intune_integrations_id_fkey TO intune_posture_providers_id_fkey")
+    execute(
+      "ALTER TABLE intune_posture_providers RENAME CONSTRAINT intune_integrations_id_fkey TO intune_posture_providers_id_fkey"
+    )
 
-    execute("ALTER TABLE intune_devices RENAME CONSTRAINT intune_devices_device_integration_id_fkey TO intune_devices_posture_provider_id_fkey")
+    execute(
+      "ALTER TABLE intune_devices RENAME CONSTRAINT intune_devices_device_integration_id_fkey TO intune_devices_posture_provider_id_fkey"
+    )
 
     # An account may now connect more than one provider of the same type, so the
     # type alone no longer identifies a row. Each provider type gets a uniqueness
@@ -30,9 +38,7 @@ defmodule Portal.Repo.Migrations.RenameDeviceIntegrationsToPostureProviders do
     drop(constraint(:posture_providers, :type_must_be_valid))
 
     create(
-      constraint(:posture_providers, :type_must_be_valid,
-        check: "type IN ('intune', 'iru')"
-      )
+      constraint(:posture_providers, :type_must_be_valid, check: "type IN ('intune', 'iru')")
     )
 
     create_if_not_exists(unique_index(:intune_posture_providers, [:account_id, :tenant_id]))
@@ -112,9 +118,7 @@ defmodule Portal.Repo.Migrations.RenameDeviceIntegrationsToPostureProviders do
 
     drop(constraint(:posture_providers, :type_must_be_valid))
 
-    create(
-      constraint(:posture_providers, :type_must_be_valid, check: "type IN ('intune')")
-    )
+    create(constraint(:posture_providers, :type_must_be_valid, check: "type IN ('intune')"))
 
     create_if_not_exists(
       unique_index(:posture_providers, [:account_id, :type],
@@ -122,13 +126,21 @@ defmodule Portal.Repo.Migrations.RenameDeviceIntegrationsToPostureProviders do
       )
     )
 
-    execute("ALTER TABLE intune_devices RENAME CONSTRAINT intune_devices_posture_provider_id_fkey TO intune_devices_device_integration_id_fkey")
+    execute(
+      "ALTER TABLE intune_devices RENAME CONSTRAINT intune_devices_posture_provider_id_fkey TO intune_devices_device_integration_id_fkey"
+    )
 
-    execute("ALTER TABLE intune_posture_providers RENAME CONSTRAINT intune_posture_providers_id_fkey TO intune_integrations_id_fkey")
+    execute(
+      "ALTER TABLE intune_posture_providers RENAME CONSTRAINT intune_posture_providers_id_fkey TO intune_integrations_id_fkey"
+    )
 
-    execute("ALTER TABLE intune_posture_providers RENAME CONSTRAINT intune_posture_providers_account_id_fkey TO intune_integrations_account_id_fkey")
+    execute(
+      "ALTER TABLE intune_posture_providers RENAME CONSTRAINT intune_posture_providers_account_id_fkey TO intune_integrations_account_id_fkey"
+    )
 
-    execute("ALTER TABLE posture_providers RENAME CONSTRAINT posture_providers_account_id_fkey TO device_integrations_account_id_fkey")
+    execute(
+      "ALTER TABLE posture_providers RENAME CONSTRAINT posture_providers_account_id_fkey TO device_integrations_account_id_fkey"
+    )
 
     execute("ALTER INDEX intune_posture_providers_pkey RENAME TO intune_integrations_pkey")
 

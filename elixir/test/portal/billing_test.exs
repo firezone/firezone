@@ -912,6 +912,80 @@ defmodule Portal.BillingTest do
     end
   end
 
+  describe "provision_stripe_for_signup/3" do
+    setup do
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_signup", 1)
+      customer = Stripe.customer_object("cus_signup", "Signup Corp", "a@example.com")
+
+      %{product: product, subscription: subscription, customer: customer}
+    end
+
+    test "returns the account attrs with the plan of the new subscription", ctx do
+      Stripe.stub([
+        {"POST", "/v1/customers", 200, ctx.customer},
+        {"POST", "/v1/subscriptions", 200, ctx.subscription}
+        | Stripe.fetch_product_endpoint(ctx.product)
+      ])
+
+      assert {:ok, attrs} =
+               provision_stripe_for_signup(Ecto.UUID.generate(), "Signup Corp", "a@example.com")
+
+      assert attrs.metadata.stripe["customer_id"] == "cus_signup"
+      assert attrs.metadata.stripe["billing_email"] == "a@example.com"
+      assert attrs.metadata.stripe["subscription_id"] == ctx.subscription["id"]
+      assert attrs.metadata.stripe["subscription_status"] == "active"
+      assert attrs.metadata.stripe["product_name"] == "Starter"
+      assert attrs.limits["users_count"] == 6
+      refute Map.has_key?(attrs, :is_disabled)
+    end
+
+    test "returns only the customer and subscription when the plan cannot be built", ctx do
+      Stripe.stub([
+        {"POST", "/v1/customers", 200, ctx.customer},
+        {"POST", "/v1/subscriptions", 200, ctx.subscription},
+        {"GET", "/v1/products/#{ctx.product["id"]}", 500, %{"error" => "Server error"}}
+      ])
+
+      {result, log} =
+        with_log(fn ->
+          provision_stripe_for_signup(Ecto.UUID.generate(), "Signup Corp", "a@example.com")
+        end)
+
+      assert log =~ "Cannot apply Stripe subscription at sign-up; waiting for webhook"
+
+      assert result ==
+               {:ok,
+                %{
+                  metadata: %{
+                    stripe: %{
+                      "customer_id" => "cus_signup",
+                      "billing_email" => "a@example.com",
+                      "subscription_id" => ctx.subscription["id"]
+                    }
+                  }
+                }}
+    end
+
+    test "returns only the billing email when billing is disabled" do
+      Portal.Config.put_env_override(Portal.Billing, enabled: false)
+
+      assert provision_stripe_for_signup(Ecto.UUID.generate(), "Signup Corp", "a@example.com") ==
+               {:ok, %{metadata: %{stripe: %{"billing_email" => "a@example.com"}}}}
+    end
+
+    test "returns retry_later when Stripe fails", ctx do
+      Stripe.stub([
+        {"POST", "/v1/customers", 200, ctx.customer},
+        {"POST", "/v1/subscriptions", 500, %{"error" => "Server error"}}
+      ])
+
+      capture_log(fn ->
+        assert {:error, :retry_later} =
+                 provision_stripe_for_signup(Ecto.UUID.generate(), "Signup Corp", "a@example.com")
+      end)
+    end
+  end
+
   describe "provision_account/1" do
     test "only creates internet site when billing is disabled", %{account: account} do
       Portal.Config.put_env_override(Portal.Billing, enabled: false)
@@ -1090,6 +1164,7 @@ defmodule Portal.BillingTest do
       assert :ok = Portal.Billing.sync_stripe_customer(account.id)
 
       assert_received {:customer_update, "/v1/customers/cus_test123", params}
+
       assert params == %{
                "metadata[account_id]" => account.id,
                "metadata[account_name]" => account.name,
@@ -1099,11 +1174,184 @@ defmodule Portal.BillingTest do
 
     test "returns an error when Stripe fails, so the job retries", %{account: account} do
       account = update_account(account, %{metadata: %{stripe: %{customer_id: "cus_test123"}}})
-      Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn -> Plug.Conn.send_resp(conn, 500, "{}") end)
+
+      Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn ->
+        Plug.Conn.send_resp(conn, 500, "{}")
+      end)
 
       capture_log(fn ->
         assert {:error, :retry_later} = Portal.Billing.sync_stripe_customer(account.id)
       end)
+    end
+  end
+
+  describe "prepare_billing/2 and billing details" do
+    @address %{
+      "line1" => "1 Main St",
+      "line2" => nil,
+      "city" => "Oakland",
+      "state" => "CA",
+      "postal_code" => "94607",
+      "country" => "US"
+    }
+
+    setup %{account: account} do
+      account =
+        update_account(account, %{
+          metadata: %{
+            stripe: %{
+              customer_id: "cus_#{account.id}",
+              subscription_id: "sub_test123",
+              product_name: "Starter"
+            }
+          }
+        })
+
+      actor = actor_fixture(type: :account_admin_user, account: account)
+      subject = Portal.SubjectFixtures.subject_fixture(account: account, actor: actor)
+      %{account: account, subject: subject}
+    end
+
+    defp stub_billing(account, address, opts \\ []) do
+      test_pid = self()
+      customer_path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      customer = %{"id" => account.metadata.stripe.customer_id, "address" => address}
+
+      Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        send(test_pid, {conn.method, conn.request_path, URI.decode_query(body)})
+
+        {status, response} =
+          case {conn.method, conn.request_path} do
+            {"GET", ^customer_path} -> {200, customer}
+            {"POST", ^customer_path} -> opts[:customer] || {200, customer}
+            {"POST", "/v1/subscriptions/sub_test123"} -> opts[:subscription] || {200, %{}}
+          end
+
+        conn |> Plug.Conn.put_status(status) |> Req.Test.json(response)
+      end)
+    end
+
+    @invalid_location {400, %{"error" => %{"code" => "customer_tax_location_invalid"}}}
+
+    test "turns on automatic tax and stores a complete address", ctx do
+      stub_billing(ctx.account, @address)
+
+      assert {:ok, account} = Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+      assert account.metadata.stripe.billing_address.postal_code == "94607"
+      assert account.metadata.stripe.product_name == "Starter"
+
+      assert_received {"POST", "/v1/subscriptions/sub_test123", params}
+      assert params == %{"automatic_tax[enabled]" => "true", "proration_behavior" => "none"}
+    end
+
+    test "asks for an address when Stripe has none or only a country", ctx do
+      for address <- [nil, %{"country" => "US"}, Map.put(@address, "state", "")] do
+        stub_billing(ctx.account, address)
+
+        assert {:error, :billing_address_required, _account} =
+                 Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+
+        refute_received {"POST", _path, _params}
+      end
+    end
+
+    test "does not need a state or postal code outside the US and Canada", ctx do
+      stub_billing(ctx.account, %{"line1" => "1 Quay", "city" => "Dublin", "country" => "IE"})
+      assert {:ok, _account} = Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+    end
+
+    test "asks for an address when Stripe cannot locate the saved one", ctx do
+      stub_billing(ctx.account, @address, subscription: @invalid_location)
+
+      assert {:error, :billing_address_required, _account} =
+               Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+    end
+
+    test "still opens billing when automatic tax cannot be enabled", ctx do
+      stub_billing(ctx.account, @address, subscription: {400, %{"error" => %{}}})
+
+      log =
+        capture_log(fn ->
+          assert {:ok, _account} = Portal.Billing.prepare_billing(ctx.account, ctx.subject)
+        end)
+
+      assert log =~ "Cannot enable automatic tax"
+    end
+
+    test "saves the address to Stripe and the account", ctx do
+      stub_billing(ctx.account, @address)
+
+      assert {:ok, account} =
+               Portal.Billing.update_billing_address(ctx.account, @address, ctx.subject)
+
+      assert account.metadata.stripe.billing_address.city == "Oakland"
+      refute_received {"POST", "/v1/subscriptions/sub_test123", _params}
+
+      customer_path = "/v1/customers/#{ctx.account.metadata.stripe.customer_id}"
+      assert_received {"POST", ^customer_path, params}
+      assert params["address[line1]"] == "1 Main St"
+      assert params["address[line2]"] == ""
+      assert params["tax[validate_location]"] == "immediately"
+    end
+
+    test "returns a form error for incomplete and unverifiable addresses", ctx do
+      stub_billing(ctx.account, nil, customer: @invalid_location)
+
+      assert {:error, changeset} =
+               Portal.Billing.update_billing_address(
+                 ctx.account,
+                 Map.delete(@address, "postal_code"),
+                 ctx.subject
+               )
+
+      assert "can't be blank" in errors_on(changeset).postal_code
+      refute_received {"POST", _path, _params}
+
+      assert {:error, changeset} =
+               Portal.Billing.update_billing_address(ctx.account, @address, ctx.subject)
+
+      assert "could not be verified, check the full address" in errors_on(changeset).line1
+    end
+
+    test "saves the billing email to Stripe and the account", ctx do
+      customer = %{"email" => "billing@example.com"}
+      stub_billing(ctx.account, @address, customer: {200, customer})
+      attrs = %{"billing_email" => " billing@example.com "}
+
+      assert {:ok, account} = Portal.Billing.update_billing_email(ctx.account, attrs, ctx.subject)
+      assert account.metadata.stripe.billing_email == "billing@example.com"
+      assert account.metadata.stripe.product_name == "Starter"
+
+      customer_path = "/v1/customers/#{account.metadata.stripe.customer_id}"
+      assert_received {"POST", ^customer_path, ^customer}
+    end
+
+    test "rejects an invalid billing email", ctx do
+      stub_billing(ctx.account, @address)
+
+      for email <- ["", "not-an-email"] do
+        attrs = %{"billing_email" => email}
+
+        assert {:error, %Ecto.Changeset{}} =
+                 Portal.Billing.update_billing_email(ctx.account, attrs, ctx.subject)
+      end
+
+      refute_received {"POST", _path, _params}
+    end
+
+    test "rejects subjects that cannot manage billing", ctx do
+      subject = %{ctx.subject | actor: %{ctx.subject.actor | type: :account_user}}
+
+      assert {:error, :unauthorized} = Portal.Billing.prepare_billing(ctx.account, subject)
+
+      assert {:error, :unauthorized} =
+               Portal.Billing.update_billing_address(ctx.account, @address, subject)
+
+      attrs = %{"billing_email" => "billing@example.com"}
+
+      assert {:error, :unauthorized} =
+               Portal.Billing.update_billing_email(ctx.account, attrs, subject)
     end
   end
 
@@ -1253,7 +1501,10 @@ defmodule Portal.BillingTest do
         client_session_fixture(account: account, actor: actor, client: client)
       end
 
-      assert Portal.Billing.monthly_active_usage(account) == %{seats: 2, adhoc_service_accounts: 2}
+      assert Portal.Billing.monthly_active_usage(account) == %{
+               seats: 2,
+               adhoc_service_accounts: 2
+             }
     end
 
     test "counts no ad hoc service accounts without the add-on", %{account: account} do
@@ -1261,7 +1512,10 @@ defmodule Portal.BillingTest do
       client = client_fixture(account: account, actor: actor)
       client_session_fixture(account: account, actor: actor, client: client)
 
-      assert Portal.Billing.monthly_active_usage(account) == %{seats: 1, adhoc_service_accounts: 0}
+      assert Portal.Billing.monthly_active_usage(account) == %{
+               seats: 1,
+               adhoc_service_accounts: 0
+             }
     end
   end
 
@@ -1272,7 +1526,11 @@ defmodule Portal.BillingTest do
       client_session_fixture(account: account, actor: actor, client: client)
 
       assert Portal.Billing.count_monthly_active_users(account) == 0
-      assert Portal.Billing.monthly_active_usage(account) == %{seats: 0, adhoc_service_accounts: 0}
+
+      assert Portal.Billing.monthly_active_usage(account) == %{
+               seats: 0,
+               adhoc_service_accounts: 0
+             }
     end
 
     test "counts distinct active users within last month", %{account: account} do
@@ -1368,7 +1626,9 @@ defmodule Portal.BillingTest do
       assert Portal.Billing.count_monthly_active_users(account) == 0
     end
 
-    test "service accounts take a seat only beyond adhoc_service_accounts_count", %{account: account} do
+    test "service accounts take a seat only beyond adhoc_service_accounts_count", %{
+      account: account
+    } do
       account = update_account(account, %{limits: %{adhoc_service_accounts_count: 1}})
 
       for type <- [:account_user, :service_account, :service_account] do

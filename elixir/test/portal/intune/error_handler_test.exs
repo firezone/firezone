@@ -6,7 +6,8 @@ defmodule Portal.Intune.ErrorHandlerTest do
   alias Portal.Intune.{ErrorHandler, PostureProvider, SyncError}
 
   test "disables and unverifies a previously synced provider when Microsoft Graph denies access" do
-    provider = intune_posture_provider_fixture(synced_at: DateTime.utc_now() |> DateTime.add(-2, :hour))
+    provider =
+      intune_posture_provider_fixture(synced_at: DateTime.utc_now() |> DateTime.add(-2, :hour))
 
     ErrorHandler.handle(sync_error(%Req.Response{status: 403, body: ""}), provider.id)
 
@@ -38,7 +39,8 @@ defmodule Portal.Intune.ErrorHandlerTest do
     provider =
       intune_posture_provider_fixture(errored_at: DateTime.utc_now() |> DateTime.add(-25, :hour))
 
-    assert :disabled = ErrorHandler.handle(sync_error(intune_forbidden_response(401)), provider.id)
+    assert :disabled =
+             ErrorHandler.handle(sync_error(intune_forbidden_response(401)), provider.id)
 
     provider = Repo.get_by!(PostureProvider, account_id: provider.account_id, id: provider.id)
     assert provider.is_disabled
@@ -50,7 +52,10 @@ defmodule Portal.Intune.ErrorHandlerTest do
 
     response = %Req.Response{
       status: 401,
-      body: %{"error" => "invalid_client", "error_description" => "AADSTS7000215: Invalid client secret."}
+      body: %{
+        "error" => "invalid_client",
+        "error_description" => "AADSTS7000215: Invalid client secret."
+      }
     }
 
     assert :disabled = ErrorHandler.handle(sync_error(response, :get_access_token), provider.id)
@@ -65,7 +70,10 @@ defmodule Portal.Intune.ErrorHandlerTest do
       provider = intune_posture_provider_fixture()
 
       ErrorHandler.handle(
-        sync_error(%Req.Response{status: status, body: %{"error" => %{"code" => "TooManyRequests"}}}),
+        sync_error(%Req.Response{
+          status: status,
+          body: %{"error" => %{"code" => "TooManyRequests"}}
+        }),
         provider.id
       )
 

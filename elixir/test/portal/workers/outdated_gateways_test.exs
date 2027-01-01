@@ -166,6 +166,41 @@ defmodule Portal.Workers.OutdatedGatewaysTest do
       refute_email_sent()
     end
 
+    test "skips gateways with auto-upgrades enabled" do
+      account = account_fixture()
+      admin_actor_fixture(account: account)
+      session_log_fixture(account: account)
+      site = site_fixture(account: account)
+
+      auto_upgrading =
+        gateway_fixture(
+          account: account,
+          site: site,
+          name: "auto-upgrading",
+          last_seen_version: "0.9.0",
+          auto_upgrade_enabled: true
+        )
+
+      assert :ok = Portal.Presence.Devices.connect(auto_upgrading, auto_upgrading.token_id)
+      assert :ok = perform_job(OutdatedGateways, %{})
+      refute_email_queued(account.id)
+
+      manual =
+        gateway_fixture(
+          account: account,
+          site: site,
+          name: "manually-upgraded",
+          last_seen_version: "0.9.0"
+        )
+
+      assert :ok = Portal.Presence.Devices.connect(manual, manual.token_id)
+      assert :ok = perform_job(OutdatedGateways, %{})
+
+      assert [email] = collect_queued_emails(account.id)
+      assert email.text_body =~ "manually-upgraded"
+      refute email.text_body =~ "auto-upgrading"
+    end
+
     test "skips admins who turned gateway upgrade emails off" do
       account = account_fixture()
       admin = admin_actor_fixture(account: account)

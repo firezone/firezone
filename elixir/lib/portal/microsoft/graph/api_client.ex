@@ -14,7 +14,8 @@ defmodule Portal.Microsoft.Graph.APIClient do
   @doc """
   Gets an access token using the OAuth2 client credentials flow.
   """
-  def get_access_token(application, tenant_id) when application in @applications and is_binary(tenant_id) do
+  def get_access_token(application, tenant_id)
+      when application in @applications and is_binary(tenant_id) do
     application_config = application_config(application)
 
     with {:ok, credential} <- client_credential(application_config) do
@@ -299,7 +300,11 @@ defmodule Portal.Microsoft.Graph.APIClient do
   """
   def batch_get(access_token, paths) when is_list(paths) and length(paths) <= 20 do
     indexed = Enum.with_index(paths, 1)
-    requests = Enum.map(indexed, fn {path, index} -> %{id: Integer.to_string(index), method: "GET", url: path} end)
+
+    requests =
+      Enum.map(indexed, fn {path, index} ->
+        %{id: Integer.to_string(index), method: "GET", url: path}
+      end)
 
     case Req.post(
            "#{endpoint()}/v1.0/$batch",
@@ -308,7 +313,11 @@ defmodule Portal.Microsoft.Graph.APIClient do
          ) do
       {:ok, %Req.Response{status: 200, body: %{"responses" => responses}}} ->
         by_id = Map.new(responses, &{&1["id"], &1})
-        {:ok, Map.new(indexed, fn {path, index} -> {path, Map.get(by_id, Integer.to_string(index), %{})} end)}
+
+        {:ok,
+         Map.new(indexed, fn {path, index} ->
+           {path, Map.get(by_id, Integer.to_string(index), %{})}
+         end)}
 
       {:ok, %Req.Response{} = response} ->
         {:error, {:batch_request_failed, response.status, response.body}}

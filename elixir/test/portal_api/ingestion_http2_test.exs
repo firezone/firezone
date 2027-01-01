@@ -28,8 +28,12 @@ defmodule PortalAPI.IngestionHTTP2Test do
     counter = System.unique_integer([:positive, :monotonic])
     ip = {10, rem(div(counter, 65_536), 256), rem(div(counter, 256), 256), rem(counter, 256)}
 
-    server = start_supervised!({Bandit,
-      plug: {EndpointPlug, {self(), ip}}, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+    server =
+      start_supervised!(
+        {Bandit,
+         plug: {EndpointPlug, {self(), ip}}, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
+      )
+
     {:ok, {_address, port}} = ThousandIsland.listener_info(server)
     {:ok, conn} = HTTP2.connect(:http, "127.0.0.1", port, mode: :passive)
 
@@ -38,10 +42,10 @@ defmodule PortalAPI.IngestionHTTP2Test do
   end
 
   for {name, body} <- [
-    {"malformed JSON", "{"},
-    {"invalid UTF-8", <<255>>},
-    {"truncated array", "[1,"}
-  ] do
+        {"malformed JSON", "{"},
+        {"invalid UTF-8", <<255>>},
+        {"truncated array", "[1,"}
+      ] do
     test "authenticated #{name} returns 400 and preserves the HTTP/2 connection", ctx do
       {conn, response} = request(ctx.http, ctx.token, unquote(body))
       assert_problem(response, 400)
@@ -93,18 +97,24 @@ defmodule PortalAPI.IngestionHTTP2Test do
   end
 
   defp request(conn, token, body) do
-    headers = [{"content-type", "application/json"}, {"content-length", to_string(byte_size(body))}]
+    headers = [
+      {"content-type", "application/json"},
+      {"content-length", to_string(byte_size(body))}
+    ]
+
     headers = if token, do: [{"authorization", "Bearer " <> token} | headers], else: headers
     {:ok, conn, ref} = HTTP2.request(conn, "POST", "/ingestion/flow_logs", headers, :stream)
     {conn, events} = upload(conn, ref, body, [])
     {conn, events} = receive_response(conn, ref, events)
 
-    response = Enum.reduce(events, %{status: nil, headers: [], body: ""}, fn
-      {:status, ^ref, status}, response -> %{response | status: status}
-      {:headers, ^ref, headers}, response -> %{response | headers: response.headers ++ headers}
-      {:data, ^ref, data}, response -> %{response | body: response.body <> data}
-      _, response -> response
-    end)
+    response =
+      Enum.reduce(events, %{status: nil, headers: [], body: ""}, fn
+        {:status, ^ref, status}, response -> %{response | status: status}
+        {:headers, ^ref, headers}, response -> %{response | headers: response.headers ++ headers}
+        {:data, ^ref, data}, response -> %{response | body: response.body <> data}
+        _, response -> response
+      end)
+
     {conn, response}
   end
 
@@ -114,7 +124,8 @@ defmodule PortalAPI.IngestionHTTP2Test do
   end
 
   defp upload(conn, ref, body, events) do
-    size = min(HTTP2.get_window_size(conn, :connection), HTTP2.get_window_size(conn, {:request, ref}))
+    size =
+      min(HTTP2.get_window_size(conn, :connection), HTTP2.get_window_size(conn, {:request, ref}))
 
     if size > 0 do
       size = min(size, byte_size(body))

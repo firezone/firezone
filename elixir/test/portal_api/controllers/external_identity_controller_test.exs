@@ -22,6 +22,7 @@ defmodule PortalAPI.IdentityControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn, actor: actor} do
       conn = get(conn, "/actors/#{actor.id}/external_identities")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -110,6 +111,7 @@ defmodule PortalAPI.IdentityControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account, actor: actor} do
       identity = identity_fixture(account: account, actor: actor)
       conn = get(conn, "/actors/#{actor.id}/external_identities/#{identity.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -164,7 +166,11 @@ defmodule PortalAPI.IdentityControllerTest do
                |> DateTime.to_iso8601()
     end
 
-    test "returns the sign-in picture, or the directory one without it", %{conn: conn, account: account, actor: actor} do
+    test "returns the sign-in picture, or the directory one without it", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       with_claim =
         identity_fixture(
           account: account,
@@ -174,7 +180,11 @@ defmodule PortalAPI.IdentityControllerTest do
         )
 
       directory_only =
-        identity_fixture(account: account, actor: actor, directory_picture: "https://idp.example.com/directory.jpg")
+        identity_fixture(
+          account: account,
+          actor: actor,
+          directory_picture: "https://idp.example.com/directory.jpg"
+        )
 
       for {identity, picture} <- [
             {with_claim, "https://idp.example.com/claim.jpg"},
@@ -243,6 +253,7 @@ defmodule PortalAPI.IdentityControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account, actor: actor} do
       identity = synced_identity_fixture(account: account, actor: actor)
       conn = delete(conn, "/actors/#{actor.id}/external_identities/#{identity.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

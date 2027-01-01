@@ -30,8 +30,8 @@ import dev.firezone.android.R
 import dev.firezone.android.features.settings.ui.DeviceTrustSettingsViewModel
 import dev.firezone.android.ui.FirezoneIcons
 import dev.firezone.android.ui.theme.FirezoneTheme
-import uniffi.x509claims.DetailField
-import uniffi.x509claims.ValidationError
+import uniffi.managedcertificateclaims.DetailField
+import uniffi.managedcertificateclaims.ValidationError
 
 /**
  * Shows which client certificate this device presents for device trust and what it contains.

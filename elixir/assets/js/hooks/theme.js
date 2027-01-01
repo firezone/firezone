@@ -16,6 +16,12 @@ function applyTheme(theme, mediaQuery) {
   document.documentElement.dataset.theme = theme;
 }
 
+function markChecked(root, theme) {
+  root.querySelectorAll("[data-theme-option]").forEach((btn) => {
+    btn.setAttribute("aria-checked", String(btn.dataset.themeOption === theme));
+  });
+}
+
 export const ThemeToggle = {
   mounted() {
     this._mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -27,12 +33,14 @@ export const ThemeToggle = {
     this._mediaQuery.addEventListener("change", this._mediaListener);
 
     applyTheme(getTheme(), this._mediaQuery);
+    markChecked(this.el, getTheme());
 
     this.el.querySelectorAll("[data-theme-option]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const theme = btn.dataset.themeOption;
         setTheme(theme);
         applyTheme(theme, this._mediaQuery);
+        markChecked(this.el, theme);
       });
     });
   },

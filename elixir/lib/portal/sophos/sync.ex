@@ -72,7 +72,8 @@ defmodule Portal.Sophos.Sync do
   @endpoint_properties Enum.map(
                          @text_fields ++
                            @datetime_fields ++
-                           @boolean_fields ++ @string_list_fields ++ @map_list_fields ++ @map_fields,
+                           @boolean_fields ++
+                           @string_list_fields ++ @map_list_fields ++ @map_fields,
                          &elem(&1, 1)
                        ) ++ @nested_objects
 

@@ -65,7 +65,10 @@ defmodule Portal.SlugRegistry.AzureTableTest do
     test "reports an unavailable registry and logs it", %{account_id: account_id} do
       stub_registry(fn conn -> send_resp(conn, 503, "busy") end)
 
-      log = capture_log(fn -> assert SlugRegistry.claim("acme", account_id) == {:error, :unavailable} end)
+      log =
+        capture_log(fn ->
+          assert SlugRegistry.claim("acme", account_id) == {:error, :unavailable}
+        end)
 
       assert log =~ "Slug registry request failed"
     end
@@ -74,7 +77,10 @@ defmodule Portal.SlugRegistry.AzureTableTest do
       Req.Test.stub(Portal.Azure.ManagedIdentity, fn conn -> send_resp(conn, 500, "") end)
       stub_registry(fn _conn -> :default end)
 
-      log = capture_log(fn -> assert SlugRegistry.claim("acme", account_id) == {:error, :unavailable} end)
+      log =
+        capture_log(fn ->
+          assert SlugRegistry.claim("acme", account_id) == {:error, :unavailable}
+        end)
 
       assert log =~ "Slug registry request failed"
     end
@@ -87,7 +93,8 @@ defmodule Portal.SlugRegistry.AzureTableTest do
         Req.Test.json(conn, entity("acme", account_id, "eu"))
       end)
 
-      assert {:ok, %{slug: "acme", account_id: ^account_id, region: "eu"}} = SlugRegistry.lookup("ACME")
+      assert {:ok, %{slug: "acme", account_id: ^account_id, region: "eu"}} =
+               SlugRegistry.lookup("ACME")
     end
 
     test "misses an unknown slug" do
@@ -137,7 +144,11 @@ defmodule Portal.SlugRegistry.AzureTableTest do
           })
 
         %{method: "POST"} = conn ->
-          send(test_pid, {:merged, row_key(conn), get_req_header(conn, "x-http-method"), json_body(conn)})
+          send(
+            test_pid,
+            {:merged, row_key(conn), get_req_header(conn, "x-http-method"), json_body(conn)}
+          )
+
           send_resp(conn, 204, "")
       end)
 

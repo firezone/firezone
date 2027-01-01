@@ -14,7 +14,12 @@ defmodule Portal.UnsubscribeToken do
   @spec sign(Portal.Actor.t(), Preferences.notification(), Keyword.t()) :: String.t()
   def sign(%Portal.Actor{} = actor, notification, opts \\ [])
       when notification in @notifications do
-    Phoenix.Token.sign(PortalWeb.Endpoint, @salt, {actor.account_id, actor.id, notification}, opts)
+    Phoenix.Token.sign(
+      PortalWeb.Endpoint,
+      @salt,
+      {actor.account_id, actor.id, notification},
+      opts
+    )
   end
 
   @spec verify(String.t()) ::

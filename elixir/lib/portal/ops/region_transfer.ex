@@ -33,7 +33,7 @@ defmodule Portal.Ops.RegionTransfer do
   alias Portal.Mailer.Notifications
   require Logger
 
-  @disabled_reason "Region transfer in progress"
+  @disabled_reason Portal.Account.region_transfer_reason()
   @manifest "manifest.json"
   @billing "billing.json"
   @region_names %{us: "United States", eu: "European Union"}
@@ -43,11 +43,12 @@ defmodule Portal.Ops.RegionTransfer do
   # cursors into logs that stay here (the destination seeds new ones), and the
   # log tables, which are deleted with the account in the source region.
   # Nullable foreign keys from moved tables to these are exported as NULL.
+  # The device CA is not moved: the destination creates a new one.
   # Profile photos are not moved: the destination fetches them again, and
   # deleting the source account deletes them here.
   @nulled_columns %{"external_identities" => ["avatar_etag", "avatar_source"]}
 
-  @skipped_tables ~w(api_request_logs change_logs device_tokens feedback_submissions flow_logs log_sink_cursors oauth_authorization_codes oauth_grants oauth_tokens one_time_passcodes pending_identities policy_authorizations portal_sessions session_logs)
+  @skipped_tables ~w(api_request_logs change_logs device_certificate_authorities device_tokens feedback_submissions flow_logs log_sink_cursors oauth_authorization_codes oauth_grants oauth_tokens one_time_passcodes pending_identities policy_authorizations portal_sessions session_logs)
 
   @doc """
   Starts a transfer in the source region. Refuses while the customer owes
@@ -60,7 +61,8 @@ defmodule Portal.Ops.RegionTransfer do
     with {:ok, billing} <- Billing.snapshot(account),
          :ok <- Billing.nothing_owed(billing),
          {:ok, manifest} <- export(account_id, opts),
-         {:ok, _account} <- account_id |> Database.fetch_account!() |> Billing.schedule_source_cancel() do
+         {:ok, _account} <-
+           account_id |> Database.fetch_account!() |> Billing.schedule_source_cancel() do
       if billing do
         IO.puts("""
         To keep the customer's saved card, copy Stripe customer #{billing["customer"]["id"]} to the
@@ -115,13 +117,17 @@ defmodule Portal.Ops.RegionTransfer do
       not account.is_disabled or account.disabled_reason != @disabled_reason ->
         {:error, {:not_in_transfer, account.disabled_reason}}
 
-      not confirm?(opts, "Is the imported copy in the #{other_region_name()} region deleted? Roll back? [y/N]") ->
+      not confirm?(
+        opts,
+        "Is the imported copy in the #{other_region_name()} region deleted? Roll back? [y/N]"
+      ) ->
         IO.puts("Aborted.")
         :aborted
 
       true ->
         with {:ok, _account} <- Billing.resume_source(account),
-             {:ok, _moved} <- Portal.SlugRegistry.transfer(account_id, Portal.SlugRegistry.region()) do
+             {:ok, _moved} <-
+               Portal.SlugRegistry.transfer(account_id, Portal.SlugRegistry.region()) do
           enable(account_id, confirm: false, notify: false)
         end
     end
@@ -140,7 +146,10 @@ defmodule Portal.Ops.RegionTransfer do
       print_summary("Export", account, counts)
       IO.puts("Skipped: #{Enum.join(@skipped_tables, ", ")}")
 
-      if confirm?(opts, "Disable the account and export it to the #{other_region_name()} region? [y/N]") do
+      if confirm?(
+           opts,
+           "Disable the account and export it to the #{other_region_name()} region? [y/N]"
+         ) do
         disable_and_export(account, plan)
       else
         IO.puts("Aborted.")
@@ -152,13 +161,20 @@ defmodule Portal.Ops.RegionTransfer do
   # Stripe is read before the account is disabled, so a Stripe outage does
   # not start a maintenance window.
   defp disable_and_export(account, plan) do
-    with {:ok, billing} <- Billing.snapshot(account), do: disable_and_export(account, plan, billing)
+    with {:ok, billing} <- Billing.snapshot(account),
+         do: disable_and_export(account, plan, billing)
   end
 
   defp disable_and_export(account, plan, billing) do
     {:ok, account} = Database.disable_account(account, @disabled_reason)
-    {:ok, account} = Database.put_billing_state(account, Billing.transfer_state(billing, "exported"))
-    notify_admins(account, &Notifications.region_transfer_started_email(&1, &2, other_region_name()))
+
+    {:ok, account} =
+      Database.put_billing_state(account, Billing.transfer_state(billing, "exported"))
+
+    notify_admins(
+      account,
+      &Notifications.region_transfer_started_email(&1, &2, other_region_name())
+    )
 
     manifest = with_scratch_dir(&upload_export(&1, account, plan, billing))
 
@@ -182,7 +198,8 @@ defmodule Portal.Ops.RegionTransfer do
 
     cond do
       manifest["schema_version"] != local_version ->
-        {:error, {:schema_version_mismatch, exported: manifest["schema_version"], local: local_version}}
+        {:error,
+         {:schema_version_mismatch, exported: manifest["schema_version"], local: local_version}}
 
       Database.account_exists?(manifest["account_id"]) ->
         {:error, :account_exists}
@@ -222,7 +239,10 @@ defmodule Portal.Ops.RegionTransfer do
         {:ok, account} = Database.enable_account(account)
 
         if Keyword.get(opts, :notify, true) do
-          notify_admins(account, &Notifications.region_transfer_completed_email(&1, &2, region_name()))
+          notify_admins(
+            account,
+            &Notifications.region_transfer_completed_email(&1, &2, region_name())
+          )
         end
 
         {:ok, account}
@@ -238,7 +258,10 @@ defmodule Portal.Ops.RegionTransfer do
     foreign_keys = Database.foreign_keys(all_tables)
 
     nulled =
-      for {table, ref, columns} <- foreign_keys, table in tables, ref in @skipped_tables, reduce: @nulled_columns do
+      for {table, ref, columns} <- foreign_keys,
+          table in tables,
+          ref in @skipped_tables,
+          reduce: @nulled_columns do
         acc ->
           if columns == [] do
             raise "#{table} has a NOT NULL foreign key to the skipped table #{ref}"
@@ -260,13 +283,20 @@ defmodule Portal.Ops.RegionTransfer do
 
       admin_emails ->
         case account |> build_email.(admin_emails) |> Mailer.enqueue() do
-          {:ok, _job} -> :ok
-          {:error, reason} -> Logger.error("Failed to enqueue region transfer email", account_id: account.id, reason: inspect(reason))
+          {:ok, _job} ->
+            :ok
+
+          {:error, reason} ->
+            Logger.error("Failed to enqueue region transfer email",
+              account_id: account.id,
+              reason: inspect(reason)
+            )
         end
     end
   end
 
-  defp region_name, do: Map.fetch!(@region_names, Portal.Config.fetch_env!(:portal, :data_residency_region))
+  defp region_name,
+    do: Map.fetch!(@region_names, Portal.Config.fetch_env!(:portal, :data_residency_region))
 
   defp other_region_name do
     case Portal.Config.fetch_env!(:portal, :data_residency_region) do
@@ -338,8 +368,13 @@ defmodule Portal.Ops.RegionTransfer do
 
   defp download_billing(%{"billing_checksum" => checksum} = manifest) when is_binary(checksum) do
     case Storage.get(:inbox, manifest["account_id"], @billing) do
-      {:ok, body} -> if sha256(body) == checksum, do: {:ok, Jason.decode!(body)}, else: {:error, {:checksum_mismatch, "billing"}}
-      {:error, :not_found} -> {:error, {:file_missing, "billing"}}
+      {:ok, body} ->
+        if sha256(body) == checksum,
+          do: {:ok, Jason.decode!(body)},
+          else: {:error, {:checksum_mismatch, "billing"}}
+
+      {:error, :not_found} ->
+        {:error, {:file_missing, "billing"}}
     end
   end
 
@@ -390,7 +425,9 @@ defmodule Portal.Ops.RegionTransfer do
   defp total_rows(manifest), do: manifest["tables"] |> Enum.map(& &1["rows"]) |> Enum.sum()
 
   defp print_summary(action, account, rows) do
-    IO.puts("#{action} of account #{account_field(account, :name)} (#{account_field(account, :slug)}, #{account_field(account, :id)})")
+    IO.puts(
+      "#{action} of account #{account_field(account, :name)} (#{account_field(account, :slug)}, #{account_field(account, :id)})"
+    )
 
     for {table, count} <- rows, count > 0 do
       IO.puts("  #{String.pad_trailing(table, 40)} #{count}")
@@ -439,6 +476,9 @@ defmodule Portal.Ops.RegionTransfer do
     alias Portal.EmailSuppression
     alias Portal.OutboundEmailDelivery
     alias Portal.Safe
+
+    # The system trust anchor is the source region's device CA. The destination makes its own.
+    @row_filters %{"trust_anchors" => "NOT system", "trust_anchor_certificates" => "NOT system"}
 
     def fetch_account!(id) do
       from(a in Account, where: a.id == ^id)
@@ -580,7 +620,12 @@ defmodule Portal.Ops.RegionTransfer do
 
     def count_rows(table, account_id) do
       %{rows: [[count]]} =
-        query!(~s[SELECT count(*) FROM #{ident(table)} WHERE account_id = $1], [Ecto.UUID.dump!(account_id)])
+        query!(
+          ~s[SELECT count(*) FROM #{ident(table)} WHERE account_id = $1#{row_filter(table)}],
+          [
+            Ecto.UUID.dump!(account_id)
+          ]
+        )
 
       count
     end
@@ -602,12 +647,31 @@ defmodule Portal.Ops.RegionTransfer do
 
     defp export_snapshot(dir, account_id, plan) do
       account_columns = columns("accounts")
-      1 = copy_out("accounts", account_columns, [], "id", account_id, Path.join(dir, "accounts.copy"))
+
+      1 =
+        copy_out(
+          "accounts",
+          account_columns,
+          [],
+          "id",
+          account_id,
+          Path.join(dir, "accounts.copy")
+        )
 
       tables =
         Enum.map(plan, fn %{name: name, nulled_columns: nulled} ->
           columns = columns(name)
-          rows = copy_out(name, columns, nulled, "account_id", account_id, Path.join(dir, "#{name}.copy"))
+
+          rows =
+            copy_out(
+              name,
+              columns,
+              nulled,
+              "account_id",
+              account_id,
+              Path.join(dir, "#{name}.copy")
+            )
+
           %{"name" => name, "columns" => columns, "rows" => rows, "nulled_columns" => nulled}
         end)
 
@@ -616,16 +680,26 @@ defmodule Portal.Ops.RegionTransfer do
 
     defp list_suppressions(account_id) do
       actor_emails =
-        from(a in Portal.Actor, where: a.account_id == ^account_id and not is_nil(a.email), select: a.email)
+        from(a in Portal.Actor,
+          where: a.account_id == ^account_id and not is_nil(a.email),
+          select: a.email
+        )
         |> Safe.unscoped()
         |> Safe.all()
 
       recipient_emails =
-        from(d in OutboundEmailDelivery, where: d.account_id == ^account_id, distinct: true, select: d.email)
+        from(d in OutboundEmailDelivery,
+          where: d.account_id == ^account_id,
+          distinct: true,
+          select: d.email
+        )
         |> Safe.unscoped()
         |> Safe.all()
 
-      addresses = (actor_emails ++ recipient_emails) |> Enum.map(&EmailSuppression.normalize_email/1) |> Enum.uniq()
+      addresses =
+        (actor_emails ++ recipient_emails)
+        |> Enum.map(&EmailSuppression.normalize_email/1)
+        |> Enum.uniq()
 
       from(s in EmailSuppression, where: s.email in ^addresses, order_by: s.email)
       |> Safe.unscoped()
@@ -638,15 +712,25 @@ defmodule Portal.Ops.RegionTransfer do
       {:ok, account_id} = Ecto.UUID.cast(account_id)
       select = Enum.map_join(columns, ", ", &if(&1 in nulled, do: "NULL", else: ident(&1)))
 
-      sql = ~s[COPY (SELECT #{select} FROM #{ident(table)} WHERE #{ident(where_column)} = '#{account_id}') TO STDOUT]
+      sql =
+        ~s[COPY (SELECT #{select} FROM #{ident(table)} WHERE #{ident(where_column)} = '#{account_id}'#{row_filter(table)}) TO STDOUT]
 
       File.open!(path, [:write, :binary], &copy_to_file(sql, &1))
+    end
+
+    defp row_filter(table) do
+      case Map.fetch(@row_filters, table) do
+        {:ok, filter} -> " AND " <> filter
+        :error -> ""
+      end
     end
 
     defp copy_to_file(sql, file) do
       Safe.unscoped()
       |> Safe.sql_stream(sql, [])
-      |> Enum.reduce(0, fn %Postgrex.Result{rows: chunks}, rows -> write_chunks(file, chunks, rows) end)
+      |> Enum.reduce(0, fn %Postgrex.Result{rows: chunks}, rows ->
+        write_chunks(file, chunks, rows)
+      end)
     end
 
     defp write_chunks(file, chunks, rows) do
@@ -668,7 +752,9 @@ defmodule Portal.Ops.RegionTransfer do
 
         # The account row carries the source state, which the destination replaces.
         {:ok, _account} =
-          manifest["account_id"] |> fetch_account!() |> put_billing_state(Billing.transfer_state(billing, "pending"))
+          manifest["account_id"]
+          |> fetch_account!()
+          |> put_billing_state(Billing.transfer_state(billing, "pending"))
 
         verify_counts(manifest)
       end)
@@ -692,15 +778,22 @@ defmodule Portal.Ops.RegionTransfer do
         expected = table["rows"]
 
         case count_rows(table["name"], manifest["account_id"]) do
-          ^expected -> {:cont, {:ok, total + expected}}
-          count -> {:halt, {:error, {:row_count_mismatch, table["name"], expected: expected, actual: count}}}
+          ^expected ->
+            {:cont, {:ok, total + expected}}
+
+          count ->
+            {:halt,
+             {:error, {:row_count_mismatch, table["name"], expected: expected, actual: count}}}
         end
       end)
     end
 
     # sobelow_skip ["Traversal.FileModule"]
     defp copy_in(table, columns, path) do
-      stream = Safe.unscoped() |> Safe.sql_stream(~s[COPY #{ident(table)} (#{idents(columns)}) FROM STDIN], [])
+      stream =
+        Safe.unscoped()
+        |> Safe.sql_stream(~s[COPY #{ident(table)} (#{idents(columns)}) FROM STDIN], [])
+
       path |> File.stream!(64 * 1024) |> Enum.into(stream)
     end
 

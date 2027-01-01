@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.installations.FirebaseInstallations
 import com.squareup.moshi.Moshi
@@ -58,6 +59,7 @@ import uniffi.connlib.DeviceInfo
 import uniffi.connlib.Event
 import uniffi.connlib.EventStream
 import uniffi.connlib.ProtectSocket
+import uniffi.connlib.ResetReason
 import uniffi.connlib.SessionInterface
 import uniffi.connlib.configureLogger
 import uniffi.connlib.enforceLogSizeCap
@@ -112,7 +114,6 @@ class TunnelService : VpnService() {
     private var networkCallback: NetworkMonitor? = null
 
     private var logCleanupJob: Job? = null
-    private var featureFlagPollJob: Job? = null
 
     var startedByUser: Boolean = false
     private var commandChannel: Channel<TunnelCommand>? = null
@@ -291,6 +292,20 @@ class TunnelService : VpnService() {
         disconnect()
     }
 
+    // Android 14+ lets the user swipe away a foreground service's notification; put it back
+    // for as long as the tunnel is up.
+    private val notificationDismissedReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                if (tunnelState == State.UP) {
+                    startConnectedNotification()
+                }
+            }
+        }
+
     private val restrictionsFilter = IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
 
     private val restrictionsReceiver =
@@ -346,6 +361,12 @@ class TunnelService : VpnService() {
         super.onCreate()
         activeService = this
         registerReceiver(restrictionsReceiver, restrictionsFilter)
+        ContextCompat.registerReceiver(
+            this,
+            notificationDismissedReceiver,
+            IntentFilter(TunnelNotification.ACTION_CONNECTED_NOTIFICATION_DISMISSED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
 
         // `Telemetry.start` honours this for the Kotlin side; connlib's telemetry is a separate
         // client, so without this a build stamped as not reporting still reports.
@@ -359,6 +380,7 @@ class TunnelService : VpnService() {
 
         activeService = null
         unregisterReceiver(restrictionsReceiver)
+        unregisterReceiver(notificationDismissedReceiver)
         serviceScope.cancel()
 
         if (!BuildConfig.NO_TELEMETRY) {
@@ -402,7 +424,7 @@ class TunnelService : VpnService() {
         sendTunnelCommand(TunnelCommand.SetDns(dnsList))
     }
 
-    fun reset(reason: String) {
+    fun reset(reason: ResetReason) {
         sendTunnelCommand(TunnelCommand.Reset(reason))
     }
 
@@ -495,7 +517,7 @@ class TunnelService : VpnService() {
                                 }
                                 startNetworkMonitoring()
                                 startLogCleanup()
-                                startFeatureFlagPoll()
+                                Log.setStreamingCheck(::isLogStreamingActive)
 
                                 val stopReason = eventLoop(session, events, commandChannel!!)
 
@@ -532,7 +554,7 @@ class TunnelService : VpnService() {
                         tunnelState = State.DOWN
 
                         stopNetworkMonitoring()
-                        stopFeatureFlagPoll()
+                        Log.setStreamingCheck { false }
 
                         // Stop the foreground notification
                         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -613,23 +635,6 @@ class TunnelService : VpnService() {
         logCleanupJob = null
     }
 
-    private fun startFeatureFlagPoll() {
-        featureFlagPollJob =
-            serviceScope.launch(Dispatchers.IO) {
-                while (isActive) {
-                    val active = isLogStreamingActive()
-                    Log.setStreamingActive(active)
-                    delay(FEATURE_FLAG_POLL_INTERVAL_MS)
-                }
-            }
-    }
-
-    private fun stopFeatureFlagPoll() {
-        featureFlagPollJob?.cancel()
-        featureFlagPollJob = null
-        Log.setStreamingActive(false)
-    }
-
     // `Tasks.await` throws when called on the main thread, which is the thread `onStartCommand`
     // runs `connect` on.
     private suspend fun firebaseInstallationId(): String? =
@@ -695,7 +700,7 @@ class TunnelService : VpnService() {
         ) : TunnelCommand()
 
         data class Reset(
-            val reason: String,
+            val reason: ResetReason,
         ) : TunnelCommand()
 
         data class SetForceRelayedConnections(
@@ -922,7 +927,6 @@ class TunnelService : VpnService() {
         // Whatever the event loop threw reads like a stack trace, so the user is told that the
         // session ended rather than what raised it.
         private const val UNRECOVERABLE_ERROR: String = "Firezone ran into an unrecoverable error."
-        private const val FEATURE_FLAG_POLL_INTERVAL_MS: Long = 5_000
 
         fun logDir(context: Context): String {
             val logDir = context.cacheDir.absolutePath + "/logs"

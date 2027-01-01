@@ -43,6 +43,7 @@ defmodule PortalAPI.GatewayControllerTest do
 
     test "returns error when not authorized", %{conn: conn, site: site} do
       conn = post(conn, "/sites/#{site.id}/gateways")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -307,6 +308,7 @@ defmodule PortalAPI.GatewayControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn, site: site} do
       conn = get(conn, "/sites/#{site.id}/gateways")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -485,6 +487,7 @@ defmodule PortalAPI.GatewayControllerTest do
     } do
       gateway = gateway_fixture(account: account, site: site)
       conn = get(conn, "/sites/#{site.id}/gateways/#{gateway.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -499,7 +502,9 @@ defmodule PortalAPI.GatewayControllerTest do
       other_site = site_fixture(account: account)
 
       Repo.update_all(
-        from(sd in Portal.SiteDevice, where: sd.account_id == ^account.id and sd.device_id == ^gateway.id),
+        from(sd in Portal.SiteDevice,
+          where: sd.account_id == ^account.id and sd.device_id == ^gateway.id
+        ),
         set: [site_id: other_site.id]
       )
 
@@ -543,8 +548,7 @@ defmodule PortalAPI.GatewayControllerTest do
                  "last_seen_remote_ip" => Portal.Types.IP.to_string(gateway.last_seen_remote_ip),
                  "last_seen_remote_ip_location_region" =>
                    gateway.last_seen_remote_ip_location_region,
-                 "last_seen_remote_ip_location_city" =>
-                   gateway.last_seen_remote_ip_location_city,
+                 "last_seen_remote_ip_location_city" => gateway.last_seen_remote_ip_location_city,
                  "last_seen_remote_ip_location_lat" => gateway.last_seen_remote_ip_location_lat,
                  "last_seen_remote_ip_location_lon" => gateway.last_seen_remote_ip_location_lon
                }
@@ -689,6 +693,7 @@ defmodule PortalAPI.GatewayControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account, site: site} do
       gateway = gateway_fixture(account: account, site: site)
       conn = put(conn, "/sites/#{site.id}/gateways/#{gateway.id}", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -775,6 +780,7 @@ defmodule PortalAPI.GatewayControllerTest do
     } do
       gateway = gateway_fixture(account: account, site: site)
       conn = delete(conn, "/sites/#{site.id}/gateways/#{gateway.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

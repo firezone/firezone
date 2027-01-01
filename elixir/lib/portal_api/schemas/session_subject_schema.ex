@@ -78,7 +78,11 @@ defmodule PortalAPI.Schemas.SessionSubject do
           nullable: true,
           description: "Identifier of the Gateway token the session was established with."
         },
-        ip: %Schema{type: :string, nullable: true, description: "IP address the session came from."},
+        ip: %Schema{
+          type: :string,
+          nullable: true,
+          description: "IP address the session came from."
+        },
         ip_region: %Schema{
           type: :string,
           nullable: true,

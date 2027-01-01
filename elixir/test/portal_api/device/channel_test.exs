@@ -14,27 +14,7 @@ defmodule PortalAPI.Device.ChannelTest do
   import Portal.SubjectFixtures
 
   setup do
-    for queue <- [:client_session_queue, :policy_authorization_queue] do
-      Portal.Config.put_env_override(queue,
-        name: {:via, Registry, {Portal.Test.QueueRegistry, {self(), queue}}}
-      )
-    end
-
-    start_supervised!(
-      {Portal.Queue,
-       Keyword.merge(PortalAPI.Client.Channel.policy_authorization_queue_opts(),
-         callers: [self()],
-         flush_on_terminate: false
-       )}
-    )
-
-    start_supervised!(
-      {Portal.Queue,
-       Keyword.merge(PortalAPI.Client.Socket.client_session_queue_opts(),
-         callers: [self()],
-         flush_on_terminate: false
-       )}
-    )
+    start_isolated_queues!([:client_session_queue, :policy_authorization_queue])
 
     account = account_fixture(features: %{internet_resource: true})
     actor = actor_fixture(type: :account_admin_user, account: account)
@@ -51,7 +31,14 @@ defmodule PortalAPI.Device.ChannelTest do
     site = site_fixture(account: account)
     resource = cidr_resource_fixture(account: account, site: site)
 
-    %{account: account, actor: actor, subject: subject, device: device, site: site, resource: resource}
+    %{
+      account: account,
+      actor: actor,
+      subject: subject,
+      device: device,
+      site: site,
+      resource: resource
+    }
   end
 
   describe "join/3" do
@@ -97,7 +84,7 @@ defmodule PortalAPI.Device.ChannelTest do
 
       assert %{metas: [meta | _]} = Presence.Devices.Account.get(account.id, device.id)
       assert meta.site_ids == [site.id]
-      assert meta.device_v1
+      assert meta.unified_device
     end
   end
 
@@ -109,12 +96,19 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "init", _
 
       initiator = client_fixture(account: account) |> fetch_device!()
-      request = authorize_request(initiator, Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
+
+      request =
+        initiator
+        |> authorize_request(Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
+        |> Map.put(:psk_public_key, "INITIATOR_PSK_PUBLIC_KEY")
+
       ref = make_ref()
 
       send(socket.channel_pid, {:authorize, {self(), ref}, request})
 
       assert_push "authorize_peer", payload
+      assert payload.peer.psk_public_key == "INITIATOR_PSK_PUBLIC_KEY"
+      refute Map.has_key?(payload.peer, :preshared_key)
       assert %{type: :resource, resource: %{id: resource_id}} = payload.target
       assert resource_id == resource.id
       assert payload.peer.id == initiator.id
@@ -125,13 +119,19 @@ defmodule PortalAPI.Device.ChannelTest do
 
       refute_receive {:authorized, ^ref, _reply}
 
-      reply_ref = push(socket, "peer_authorized", %{"ref" => payload.ref})
+      reply_ref =
+        push(socket, "peer_authorized", %{
+          "ref" => payload.ref,
+          "psk_public_key" => "DEVICE_PSK_PUBLIC_KEY"
+        })
+
       assert_reply reply_ref, :ok
 
       assert_receive {:authorized, ^ref, reply}
       assert reply.receiver_id == device.id
       assert reply.resource_id == resource.id
       assert reply.site_id == site.id
+      assert reply.psk_public_key == "DEVICE_PSK_PUBLIC_KEY"
     end
 
     test "pushes authorize_peer with the device itself as the target for a pool", %{
@@ -163,7 +163,13 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "init", _
 
       initiator = client_fixture(account: account) |> fetch_device!()
-      request = authorize_request(initiator, Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
+
+      request =
+        authorize_request(
+          initiator,
+          Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site))
+        )
+
       send(socket.channel_pid, {:authorize, {self(), make_ref()}, request})
 
       refute_push "authorize_peer", _
@@ -179,7 +185,10 @@ defmodule PortalAPI.Device.ChannelTest do
   end
 
   describe "ICE candidates" do
-    test "pushes candidates from a gateway keyed by device_id", %{device: device, subject: subject} do
+    test "pushes candidates from a gateway keyed by device_id", %{
+      device: device,
+      subject: subject
+    } do
       socket = join_channel(device, subject)
       assert_push "init", _
       gateway_id = Ecto.UUID.generate()
@@ -196,7 +205,10 @@ defmodule PortalAPI.Device.ChannelTest do
       socket = join_channel(device, subject)
       assert_push "init", _
 
-      send(socket.channel_pid, {:ice_candidates, %{type: :client, id: Ecto.UUID.generate()}, ["c1"]})
+      send(
+        socket.channel_pid,
+        {:ice_candidates, %{type: :client, id: Ecto.UUID.generate()}, ["c1"]}
+      )
 
       refute_push "ice_candidates", _
     end
@@ -213,7 +225,13 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "init", _
 
       initiator = client_fixture(account: account) |> fetch_device!()
-      request = authorize_request(initiator, Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
+
+      request =
+        authorize_request(
+          initiator,
+          Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site))
+        )
+
       send(socket.channel_pid, {:authorize, {self(), make_ref()}, request})
       assert_push "authorize_peer", _
 
@@ -238,7 +256,13 @@ defmodule PortalAPI.Device.ChannelTest do
 
       initiator = client_fixture(account: account) |> fetch_device!()
       pool = device_pool_resource_fixture(account: account, devices: [device])
-      send(socket.channel_pid, {:authorize, {self(), make_ref()}, authorize_request(initiator, Cache.Cacheable.to_cache(pool))})
+
+      send(
+        socket.channel_pid,
+        {:authorize, {self(), make_ref()},
+         authorize_request(initiator, Cache.Cacheable.to_cache(pool))}
+      )
+
       assert_push "authorize_peer", _
 
       :ok = PG.register(initiator.id)
@@ -253,7 +277,7 @@ defmodule PortalAPI.Device.ChannelTest do
       refute_receive {:ice_candidates, %{type: :gateway}, _}
     end
 
-    test "sends candidates only as a gateway to a /device/v1 peer it serves", %{
+    test "sends candidates only as a gateway to a /device/v7 peer it serves", %{
       account: account,
       device: device,
       subject: subject,
@@ -265,8 +289,14 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "init", _
 
       initiator = client_fixture(account: account) |> fetch_device!()
-      :ok = Presence.Devices.connect(initiator, Ecto.UUID.generate(), %{device_v1: true})
-      request = authorize_request(initiator, Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site)))
+      :ok = Presence.Devices.connect(initiator, Ecto.UUID.generate(), %{unified_device: true})
+
+      request =
+        authorize_request(
+          initiator,
+          Cache.Cacheable.to_cache(Portal.Repo.preload(resource, :site))
+        )
+
       send(socket.channel_pid, {:authorize, {self(), make_ref()}, request})
       assert_push "authorize_peer", _
 
@@ -282,10 +312,11 @@ defmodule PortalAPI.Device.ChannelTest do
       refute_receive {:ice_candidates, %{type: :client}, _}
     end
 
-    test "pushes ice_candidates_undeliverable when it invalidates candidates for an unknown peer", %{
-      device: device,
-      subject: subject
-    } do
+    test "pushes ice_candidates_undeliverable when it invalidates candidates for an unknown peer",
+         %{
+           device: device,
+           subject: subject
+         } do
       socket = join_channel(device, subject)
       assert_push "init", _
       peer_id = Ecto.UUID.generate()
@@ -372,7 +403,11 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "served_sites_changed", %{served_sites: [%{name: "Renamed"}]}
     end
 
-    test "ignores a renamed site it does not serve", %{device: device, subject: subject, site: site} do
+    test "ignores a renamed site it does not serve", %{
+      device: device,
+      subject: subject,
+      site: site
+    } do
       socket = join_channel(device, subject)
       assert_push "init", _
 
@@ -381,7 +416,12 @@ defmodule PortalAPI.Device.ChannelTest do
       refute_push "served_sites_changed", _
     end
 
-    test "ignores site changes of other devices", %{account: account, device: device, subject: subject, site: site} do
+    test "ignores site changes of other devices", %{
+      account: account,
+      device: device,
+      subject: subject,
+      site: site
+    } do
       socket = join_channel(device, subject)
       assert_push "init", _
 
@@ -430,7 +470,11 @@ defmodule PortalAPI.Device.ChannelTest do
       assert_push "served_resource_deleted", ^resource_id
     end
 
-    test "ignores resources in sites it does not serve", %{account: account, device: device, subject: subject} do
+    test "ignores resources in sites it does not serve", %{
+      account: account,
+      device: device,
+      subject: subject
+    } do
       socket = join_channel(device, subject)
       assert_push "init", _
 
@@ -450,7 +494,7 @@ defmodule PortalAPI.Device.ChannelTest do
         gateway_public_key: "key",
         gateway_ipv4: "100.64.0.1",
         gateway_ipv6: "fd00::1",
-        preshared_key: "psk",
+        gateway_psk_public_key: "psk-public-key",
         resource_id: Ecto.UUID.generate(),
         gateway_group_id: site_id,
         client_ice_credentials: %{},
@@ -460,7 +504,10 @@ defmodule PortalAPI.Device.ChannelTest do
       }
 
       assert {"access_granted", %{target: %{site_id: ^site_id}}} =
-               PortalAPI.Device.V1.Channel.encode("authorization_created", payload, %{name: "gw", slug: "gw"})
+               PortalAPI.Device.V7.Channel.encode("authorization_created", payload, %{
+                 name: "gw",
+                 slug: "gw"
+               })
     end
   end
 
@@ -479,7 +526,10 @@ defmodule PortalAPI.Device.ChannelTest do
       send(socket.channel_pid, {:authorize, {self(), make_ref()}, request})
       assert_push "authorize_peer", _
 
-      send(socket.channel_pid, change(:delete, authorization(request, initiator.id, device.id, pool.id), nil))
+      send(
+        socket.channel_pid,
+        change(:delete, authorization(request, initiator.id, device.id, pool.id), nil)
+      )
 
       initiator_id = initiator.id
       pool_id = pool.id
@@ -499,7 +549,10 @@ defmodule PortalAPI.Device.ChannelTest do
       pool = device_pool_resource_fixture(account: account, devices: [peer])
       request = authorize_request(device, Cache.Cacheable.to_cache(pool))
 
-      send(socket.channel_pid, change(:delete, authorization(request, device.id, peer.id, pool.id), nil))
+      send(
+        socket.channel_pid,
+        change(:delete, authorization(request, device.id, peer.id, pool.id), nil)
+      )
 
       peer_id = peer.id
       pool_id = pool.id
@@ -622,18 +675,27 @@ defmodule PortalAPI.Device.ChannelTest do
       socket = join_channel(initiator, subject)
       assert_push "init", _
 
-      push(socket, "request_access", %{"resource_ids" => [resource.id], "connected_device_ids" => []})
+      push(socket, "request_access", %{
+        "resource_ids" => [resource.id],
+        "connected_device_ids" => []
+      })
 
       resource_id = resource.id
       assert_push "access_denied", %{type: :resource, resource_id: ^resource_id, reason: :offline}
     end
 
-    test "the initiator gets access_denied for an invalid resource id", %{account: account, subject: subject} do
+    test "the initiator gets access_denied for an invalid resource id", %{
+      account: account,
+      subject: subject
+    } do
       initiator = client_fixture(account: account) |> fetch_device!()
       socket = join_channel(initiator, subject)
       assert_push "init", _
 
-      push(socket, "request_access", %{"resource_ids" => ["not-a-uuid"], "device_ip" => "100.64.0.1"})
+      push(socket, "request_access", %{
+        "resource_ids" => ["not-a-uuid"],
+        "device_ip" => "100.64.0.1"
+      })
 
       assert_push "access_denied", %{type: :device, reason: :invalid_resource_ids}
     end
@@ -702,31 +764,6 @@ defmodule PortalAPI.Device.ChannelTest do
     }
   end
 
-  defp join_client(client, subject) do
-    client = %{
-      client
-      | token_id: subject.credential.id,
-        public_key: generate_public_key(),
-        last_seen_user_agent: subject.context.user_agent,
-        last_seen_version: "1.5.16",
-        last_seen_at: DateTime.utc_now()
-    }
-
-    {:ok, _reply, socket} =
-      PortalAPI.Client.V3.Socket
-      |> socket("client:#{client.id}", %{
-        client: client,
-        session_ref: make_ref(),
-        subject: subject,
-        client_version: "1.5.16",
-        trust_anchor_certificate_ids: []
-      })
-      |> subscribe_and_join(PortalAPI.Client.V3.Channel, "client")
-
-    assert_push "init", _
-    socket
-  end
-
   defp join_channel(device, subject) do
     device = %{
       device
@@ -738,7 +775,7 @@ defmodule PortalAPI.Device.ChannelTest do
     }
 
     {:ok, _reply, socket} =
-      PortalAPI.Device.Socket
+      PortalAPI.Device.V7.Socket
       |> socket("device:#{device.id}", %{
         client: device,
         session_ref: make_ref(),
@@ -747,7 +784,7 @@ defmodule PortalAPI.Device.ChannelTest do
         proto_range: %{min: 3, max: 5},
         trust_anchor_certificate_ids: []
       })
-      |> subscribe_and_join(PortalAPI.Device.V1.Channel, "device")
+      |> subscribe_and_join(PortalAPI.Device.V7.Channel, "device")
 
     socket
   end

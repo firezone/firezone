@@ -15,6 +15,7 @@ defmodule PortalAPI.EntraAuthProviderControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/entra_auth_providers")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -139,13 +140,20 @@ defmodule PortalAPI.EntraAuthProviderControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       provider = entra_provider_fixture(account: account)
       conn = get(conn, "/entra_auth_providers/#{provider.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
 
     test "shows an entra auth provider", %{conn: conn, account: account, actor: actor} do
       tenant_id = "12345678-1234-1234-1234-123456789012"
-      provider = entra_provider_fixture(account: account, tenant_ids: [tenant_id], sign_in_tenant_id: tenant_id)
+
+      provider =
+        entra_provider_fixture(
+          account: account,
+          tenant_ids: [tenant_id],
+          sign_in_tenant_id: tenant_id
+        )
 
       conn =
         conn

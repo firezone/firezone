@@ -14,7 +14,10 @@ defmodule PortalAPI.JSON do
   alias PortalAPI.Pagination
 
   @spec encode(struct(), keyword()) :: %{data: map()}
-  @spec encode([struct()], Portal.Repo.Paginator.Metadata.t()) :: %{data: [map()], metadata: map()}
+  @spec encode([struct()], Portal.Repo.Paginator.Metadata.t()) :: %{
+          data: [map()],
+          metadata: map()
+        }
   def encode(struct, opts \\ [])
 
   def encode(struct, opts) when is_struct(struct) and is_list(opts) do

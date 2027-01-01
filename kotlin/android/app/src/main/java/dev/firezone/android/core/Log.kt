@@ -7,23 +7,18 @@ import io.sentry.SentryAttributes
 import io.sentry.SentryLevel
 import io.sentry.SentryLogLevel
 import io.sentry.logger.SentryLogParameters
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Log wrapper that writes to both Android logcat and (when streaming is active)
  * Sentry structured logs.
  */
 object Log {
-    private val streamingActive = AtomicBoolean(false)
+    @Volatile
+    private var isStreamingActive: () -> Boolean = { false }
 
-    val isStreamingActive: Boolean
-        get() = streamingActive.get()
-
-    fun setStreamingActive(active: Boolean) {
-        val changed = streamingActive.getAndSet(active) != active
-        if (changed) {
-            d("Log", "Log streaming ${if (active) "enabled" else "disabled"}")
-        }
+    /** Sets the check that every log statement uses to decide whether to stream to Sentry. */
+    fun setStreamingCheck(isActive: () -> Boolean) {
+        isStreamingActive = isActive
     }
 
     fun v(
@@ -102,8 +97,8 @@ object Log {
         tag: String,
         msg: String,
     ) {
-        if (!streamingActive.get()) return
         if (level == SentryLogLevel.TRACE) return
+        if (!isStreamingActive()) return
 
         Sentry.logger().log(
             level,

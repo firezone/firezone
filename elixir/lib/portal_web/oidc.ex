@@ -236,8 +236,11 @@ defmodule PortalWeb.OIDC do
     end
   end
 
-  defp verify_google_provider_domain(_claims, %Google.AuthProvider{workspace_domains: nil, is_legacy_unrestricted: true}),
-    do: :ok
+  defp verify_google_provider_domain(_claims, %Google.AuthProvider{
+         workspace_domains: nil,
+         is_legacy_unrestricted: true
+       }),
+       do: :ok
 
   defp verify_google_provider_domain(claims, %Google.AuthProvider{workspace_domains: nil}) do
     if Map.has_key?(claims, "hd"),
@@ -653,18 +656,19 @@ defmodule PortalWeb.OIDC do
     with {:ok, tenant_id} <- Ecto.UUID.cast(tenant_id) do
       challenge = :crypto.hash(:sha256, verifier) |> Base.url_encode64(padding: false)
 
-      params = %{
-        client_id: config[:client_id],
-        redirect_uri: Keyword.get(opts, :redirect_uri, callback_url()),
-        response_type: "code",
-        response_mode: "query",
-        scope: config[:scope],
-        state: state_token,
-        nonce: entra_verification_nonce(verifier),
-        code_challenge_method: "S256",
-        code_challenge: challenge
-      }
-      |> maybe_put_prompt(Keyword.get(opts, :prompt, "none"))
+      params =
+        %{
+          client_id: config[:client_id],
+          redirect_uri: Keyword.get(opts, :redirect_uri, callback_url()),
+          response_type: "code",
+          response_mode: "query",
+          scope: config[:scope],
+          state: state_token,
+          nonce: entra_verification_nonce(verifier),
+          code_challenge_method: "S256",
+          code_challenge: challenge
+        }
+        |> maybe_put_prompt(Keyword.get(opts, :prompt, "none"))
 
       {:ok,
        @entra_issuer_prefix <>
@@ -775,7 +779,9 @@ defmodule PortalWeb.OIDC do
 
   defp verify_google_issuer(_claims, _iss), do: {:error, :google_issuer_mismatch}
 
-  defp google_issuer(issuer) when is_binary(issuer), do: String.replace_prefix(issuer, "https://", "")
+  defp google_issuer(issuer) when is_binary(issuer),
+    do: String.replace_prefix(issuer, "https://", "")
+
   defp google_issuer(_issuer), do: nil
 
   defp verify_google_hosted_domain(claims, tokens) do
@@ -848,11 +854,14 @@ defmodule PortalWeb.OIDC do
          role_ids: role_ids
        }}
     else
-      nil -> {:error, {:invalid_entra_id_token, :missing_id_token}}
+      nil ->
+        {:error, {:invalid_entra_id_token, :missing_id_token}}
+
       {:error, {:invalid_jwt, reason}} ->
         {:error, {:invalid_entra_id_token, {:invalid_jwt, reason}}}
 
-      error -> error
+      error ->
+        error
     end
   end
 
@@ -1071,7 +1080,8 @@ defmodule PortalWeb.OIDC do
     Map.put(
       config,
       :discovery_document_uri,
-      @entra_issuer_prefix <> tenant_id <> @entra_issuer_suffix <> "/.well-known/openid-configuration"
+      @entra_issuer_prefix <>
+        tenant_id <> @entra_issuer_suffix <> "/.well-known/openid-configuration"
     )
   end
 
@@ -1081,7 +1091,9 @@ defmodule PortalWeb.OIDC do
         if tenant_id in tenant_ids,
           do: :ok,
           else: {:error, {:invalid_jwt, "token was issued by another tenant"}}
-      _ -> {:error, {:invalid_jwt, "token was issued by another tenant"}}
+
+      _ ->
+        {:error, {:invalid_jwt, "token was issued by another tenant"}}
     end
   end
 

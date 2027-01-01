@@ -49,13 +49,13 @@ defmodule PortalAPI.Integrations.WebhookBanditTest do
          "Bad Request: missing timestamp"},
         {"Stripe missing signatures", @stripe, [{"stripe-signature", "t=0"}], "{}", 400,
          "Bad Request: missing signatures"},
-        {"Stripe expired signature", @stripe, [{"stripe-signature", "t=0,v1=invalid"}], "{}",
-         400, "Bad Request: expired signature"},
+        {"Stripe expired signature", @stripe, [{"stripe-signature", "t=0,v1=invalid"}], "{}", 400,
+         "Bad Request: expired signature"},
         {"ACS invalid JSON", @acs,
          [{"aeg-event-type", "Notification"}, {"aeg-sas-key", @acs_secret}], "{", 400,
          "Bad Request: invalid JSON"},
-        {"ACS unauthenticated invalid JSON", @acs, [{"aeg-event-type", "Notification"}], "{",
-         401, "Unauthorized"},
+        {"ACS unauthenticated invalid JSON", @acs, [{"aeg-event-type", "Notification"}], "{", 401,
+         "Unauthorized"},
         {"ACS invalid secret", @acs, [{"aeg-event-type", "Notification"}], "[]", 401,
          "Unauthorized"},
         {"ACS invalid validation event", @acs, [{"aeg-event-type", "SubscriptionValidation"}],
@@ -69,7 +69,8 @@ defmodule PortalAPI.Integrations.WebhookBanditTest do
          "Internal Error"}
       ] do
     test name, %{port: port} do
-      response = EndpointServer.request(port, :post, unquote(path), unquote(headers), unquote(body))
+      response =
+        EndpointServer.request(port, :post, unquote(path), unquote(headers), unquote(body))
 
       assert response.status == unquote(status)
       assert response.body == unquote(response)

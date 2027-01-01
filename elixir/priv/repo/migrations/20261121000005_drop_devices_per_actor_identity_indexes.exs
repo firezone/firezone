@@ -19,7 +19,9 @@ defmodule Portal.Repo.Migrations.DropDevicesPerActorIdentityIndexes do
     )
 
     drop_if_exists(
-      index(:devices, [:account_id, :last_attested_cert_issuer, :last_attested_cert_serial, :actor_id],
+      index(
+        :devices,
+        [:account_id, :last_attested_cert_issuer, :last_attested_cert_serial, :actor_id],
         name: :devices_account_id_cert_issuer_serial_actor_id_index,
         concurrently: true
       )

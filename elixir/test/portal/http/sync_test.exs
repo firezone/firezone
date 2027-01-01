@@ -199,7 +199,11 @@ defmodule Portal.HTTP.SyncTest do
 
       assert {:ok, :scheduled} = perform_job(HTTP.Scheduler, %{})
 
-      assert_enqueued(worker: HTTP.Sync, args: %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_enqueued(
+        worker: HTTP.Sync,
+        args: %{account_id: sink.account_id, log_sink_id: sink.id}
+      )
+
       refute_enqueued(worker: HTTP.Sync, args: %{log_sink_id: disabled_sink.id})
       refute_enqueued(worker: HTTP.Sync, args: %{log_sink_id: feature_off_sink.id})
     end

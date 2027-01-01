@@ -3,7 +3,7 @@ defmodule Portal.Repo.Migrations.ReplaceEntraIssuerWithTenantIds do
 
   def up do
     alter table(:entra_auth_providers) do
-      add :tenant_ids, {:array, :uuid}
+      add(:tenant_ids, {:array, :uuid})
     end
 
     # Only the already-configured tenant is trusted during migration. Stored
@@ -15,19 +15,23 @@ defmodule Portal.Repo.Migrations.ReplaceEntraIssuerWithTenantIds do
     """)
 
     alter table(:entra_auth_providers) do
-      modify :tenant_ids, {:array, :uuid}, null: false
+      modify(:tenant_ids, {:array, :uuid}, null: false)
     end
 
-    create constraint(:entra_auth_providers, :tenant_ids_must_not_be_empty,
-      check: "cardinality(tenant_ids) > 0 AND array_position(tenant_ids, NULL) IS NULL"
+    create(
+      constraint(:entra_auth_providers, :tenant_ids_must_not_be_empty,
+        check: "cardinality(tenant_ids) > 0 AND array_position(tenant_ids, NULL) IS NULL"
+      )
     )
 
-    drop index(:entra_auth_providers, [:account_id, :issuer],
-      name: :entra_auth_providers_account_id_issuer_index
+    drop(
+      index(:entra_auth_providers, [:account_id, :issuer],
+        name: :entra_auth_providers_account_id_issuer_index
+      )
     )
 
     alter table(:entra_auth_providers) do
-      remove :issuer
+      remove(:issuer)
     end
   end
 
@@ -43,7 +47,7 @@ defmodule Portal.Repo.Migrations.ReplaceEntraIssuerWithTenantIds do
     """)
 
     alter table(:entra_auth_providers) do
-      add :issuer, :text
+      add(:issuer, :text)
     end
 
     execute("""
@@ -52,17 +56,19 @@ defmodule Portal.Repo.Migrations.ReplaceEntraIssuerWithTenantIds do
     """)
 
     alter table(:entra_auth_providers) do
-      modify :issuer, :text, null: false
+      modify(:issuer, :text, null: false)
     end
 
-    create unique_index(:entra_auth_providers, [:account_id, :issuer],
-      name: :entra_auth_providers_account_id_issuer_index
+    create(
+      unique_index(:entra_auth_providers, [:account_id, :issuer],
+        name: :entra_auth_providers_account_id_issuer_index
+      )
     )
 
-    drop constraint(:entra_auth_providers, :tenant_ids_must_not_be_empty)
+    drop(constraint(:entra_auth_providers, :tenant_ids_must_not_be_empty))
 
     alter table(:entra_auth_providers) do
-      remove :tenant_ids
+      remove(:tenant_ids)
     end
   end
 end

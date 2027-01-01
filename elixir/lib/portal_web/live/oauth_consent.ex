@@ -45,10 +45,8 @@ defmodule PortalWeb.OAuthConsent do
     <p class="text-sm text-body mb-6">
       Select the permissions
       <span class="font-semibold text-heading">{@request.client.client_name}</span>
-      should be able to access in the
-      <span class="font-semibold text-heading">{@account.name}</span>
-      organization on behalf of
-      <span class="font-semibold text-heading">{@subject.actor.name}</span>.
+      should be able to access in the <span class="font-semibold text-heading">{@account.name}</span>
+      organization on behalf of <span class="font-semibold text-heading">{@subject.actor.name}</span>.
     </p>
 
     <.form for={%{}} phx-submit="allow">
@@ -162,7 +160,8 @@ defmodule PortalWeb.OAuthConsent do
              subject.credential.id
            ),
          {:ok, code} <- OAuth.consent(request, subject) do
-      {:noreply, redirect_to_client(socket, request.redirect_uri, request.state, %{"code" => code})}
+      {:noreply,
+       redirect_to_client(socket, request.redirect_uri, request.state, %{"code" => code})}
     else
       {:error, :not_found} ->
         {:noreply, redirect(socket, to: ~p"/#{socket.assigns.account}/sign_in?as=oauth")}

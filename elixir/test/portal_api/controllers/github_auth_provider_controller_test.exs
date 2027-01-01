@@ -15,6 +15,7 @@ defmodule PortalAPI.GitHubAuthProviderControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/github_auth_providers")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -143,6 +144,7 @@ defmodule PortalAPI.GitHubAuthProviderControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       provider = github_provider_fixture(account: account)
       conn = get(conn, "/github_auth_providers/#{provider.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

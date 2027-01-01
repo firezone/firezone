@@ -4,7 +4,10 @@ defmodule Portal.Repo.Migrations.CollapseDevicePoolTypes do
   @own_devices ~s({"device": {"field": "actor_id", "op": "eq", "value": {"subject": "actor_id"}}})
 
   def up do
-    execute("ALTER TABLE resources DROP CONSTRAINT resources_device_membership_criteria_matches_type")
+    execute(
+      "ALTER TABLE resources DROP CONSTRAINT resources_device_membership_criteria_matches_type"
+    )
+
     execute("ALTER TABLE resources DROP CONSTRAINT require_resources_address")
 
     execute("""
@@ -55,7 +58,8 @@ defmodule Portal.Repo.Migrations.CollapseDevicePoolTypes do
 
       add(:id, :binary_id, primary_key: true, default: fragment("gen_random_uuid()"))
 
-      add(:resource_id,
+      add(
+        :resource_id,
         references(:resources,
           type: :binary_id,
           on_delete: :delete_all,
@@ -100,7 +104,10 @@ defmodule Portal.Repo.Migrations.CollapseDevicePoolTypes do
     WHERE r.type = 'device_pool' AND r.device_membership_criteria #>> '{device,field}' = 'id'
     """)
 
-    execute("ALTER TABLE resources DROP CONSTRAINT resources_device_membership_criteria_matches_type")
+    execute(
+      "ALTER TABLE resources DROP CONSTRAINT resources_device_membership_criteria_matches_type"
+    )
+
     execute("ALTER TABLE resources DROP CONSTRAINT require_resources_address")
 
     execute("""

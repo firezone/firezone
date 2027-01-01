@@ -5,6 +5,35 @@ defmodule PortalAPI.SocketsTest do
 
   alias PortalAPI.Sockets
 
+  describe "protocol_version/1" do
+    test "is the version in the path of every socket" do
+      for {"/" <> path, socket, _opts} <- PortalAPI.Endpoint.__sockets__(),
+          [_kind | version] = String.split(path, "/") do
+        expected =
+          case version do
+            [] -> 1
+            ["v" <> number] -> String.to_integer(number)
+          end
+
+        assert Sockets.protocol_version(socket) == expected, "/#{path}"
+      end
+    end
+
+    test "is above every client and gateway version for the unshipped device socket" do
+      versions =
+        for {"/" <> path, socket, _opts} <- PortalAPI.Endpoint.__sockets__(),
+            [kind | _version] = String.split(path, "/"),
+            kind in ["client", "gateway"],
+            do: Sockets.protocol_version(socket)
+
+      assert Sockets.protocol_version(PortalAPI.Device.V7.Channel) > Enum.max(versions)
+    end
+
+    test "is 1 for an unversioned module" do
+      assert Sockets.protocol_version(PortalAPI.Client.Channel) == 1
+    end
+  end
+
   describe "extract_token/2" do
     test "returns token from x-authorization header with Bearer prefix" do
       params = %{}
@@ -162,6 +191,22 @@ defmodule PortalAPI.SocketsTest do
       assert_problem_json(result, "device_identity_conflict")
     end
 
+    test "returns problem details for device key errors" do
+      for {reason, status} <- [
+            device_certificate_invalid: 403,
+            device_certificate_required: 403,
+            device_key_conflict: 409,
+            device_key_in_use: 409,
+            device_in_use: 409,
+            enrollment_limit_reached: 409
+          ] do
+        result = Sockets.handle_error(Plug.Test.conn(:get, "/"), reason)
+
+        assert result.status == status
+        assert_problem_json(result, Atom.to_string(reason))
+      end
+    end
+
     test "returns 409 for conflict" do
       conn = Plug.Test.conn(:get, "/")
 
@@ -170,56 +215,6 @@ defmodule PortalAPI.SocketsTest do
       assert result.status == 409
       assert json_body(result)["detail"] == "A gateway with this ID is already connected"
       assert_problem_json(result, "gateway_already_connected")
-    end
-
-    test "returns a client-facing 403 for an unauthorized X.509 user" do
-      conn = Plug.Test.conn(:get, "/")
-
-      result = Sockets.handle_error(conn, :x509_user_not_authorized)
-
-      assert result.status == 403
-
-      assert json_body(result)["detail"] ==
-               "This device's certificate does not identify an active user authorized to access " <>
-                 "this Firezone account. Please contact your administrator."
-
-      assert_problem_json(result, "x509_user_not_authorized")
-    end
-
-    test "returns distinct client-facing 403 errors for X.509 authentication failures" do
-      reasons = [
-        :invalid_certificate,
-        :invalid_x509_identity,
-        :malformed_cert_issuer,
-        :malformed_cert_serial,
-        :missing_client_auth_eku,
-        :missing_digital_signature_key_usage,
-        :no_device_identifiers,
-        :no_trust_anchors,
-        :outside_validity_window,
-        :untrusted_chain,
-        :x509_account_disabled,
-        :x509_account_not_found,
-        :x509_authentication_disabled,
-        :x509_authentication_not_found,
-        :x509_user_disabled,
-        :x509_user_not_found,
-        :x509_user_type_not_allowed
-      ]
-
-      details =
-        Enum.map(reasons, fn reason ->
-          result = Sockets.handle_error(Plug.Test.conn(:get, "/"), reason)
-
-          assert result.status == 403
-          assert_problem_json(result, Atom.to_string(reason))
-
-          detail = json_body(result)["detail"]
-          assert is_binary(detail) and detail != ""
-          detail
-        end)
-
-      assert Enum.uniq(details) == details
     end
 
     test "registration throttling rounds Retry-After up" do

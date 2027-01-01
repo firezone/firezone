@@ -114,8 +114,9 @@ defmodule PortalWeb.Analytics do
 
   defp maybe_put_component(properties, _metadata), do: properties
 
-  defp live_action(%{assigns: %{live_action: action}}) when is_atom(action) and not is_nil(action),
-    do: Atom.to_string(action)
+  defp live_action(%{assigns: %{live_action: action}})
+       when is_atom(action) and not is_nil(action),
+       do: Atom.to_string(action)
 
   defp live_action(_socket), do: nil
 

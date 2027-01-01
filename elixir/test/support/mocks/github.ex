@@ -88,7 +88,12 @@ defmodule PortalWeb.Mocks.GitHub do
   end
 
   defp send_api_request(test_pid, conn, path) do
-    headers = Map.new(["authorization", "x-github-api-version"], &{&1, Plug.Conn.get_req_header(conn, &1)})
+    headers =
+      Map.new(
+        ["authorization", "x-github-api-version"],
+        &{&1, Plug.Conn.get_req_header(conn, &1)}
+      )
+
     send(test_pid, {:github_api_request, path, headers, conn.query_string})
   end
 end

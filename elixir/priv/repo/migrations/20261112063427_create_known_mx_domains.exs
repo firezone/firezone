@@ -71,16 +71,18 @@ defmodule Portal.Repo.Migrations.CreateKnownMxDomains do
 
   def up do
     create table(:known_mx_domains, primary_key: false) do
-      add :domain, :text, primary_key: true
-      add :verdict, :text, null: false
+      add(:domain, :text, primary_key: true)
+      add(:verdict, :text, null: false)
     end
 
-    create constraint(:known_mx_domains, :verdict_values, check: "verdict IN ('allow', 'deny')")
+    create(constraint(:known_mx_domains, :verdict_values, check: "verdict IN ('allow', 'deny')"))
 
-    create constraint(:known_mx_domains, :domain_format,
-             check:
-               "char_length(domain) <= 253 AND domain ~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'"
-           )
+    create(
+      constraint(:known_mx_domains, :domain_format,
+        check:
+          "char_length(domain) <= 253 AND domain ~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'"
+      )
+    )
 
     values =
       Enum.map_join(
@@ -89,10 +91,12 @@ defmodule Portal.Repo.Migrations.CreateKnownMxDomains do
         fn {domain, verdict} -> "('#{domain}', '#{verdict}')" end
       )
 
-    execute("INSERT INTO known_mx_domains (domain, verdict) VALUES #{values} ON CONFLICT DO NOTHING")
+    execute(
+      "INSERT INTO known_mx_domains (domain, verdict) VALUES #{values} ON CONFLICT DO NOTHING"
+    )
   end
 
   def down do
-    drop table(:known_mx_domains)
+    drop(table(:known_mx_domains))
   end
 end

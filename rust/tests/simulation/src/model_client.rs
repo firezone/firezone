@@ -2,7 +2,6 @@ use super::{
     DeviceListing, DeviceListingQuery, QueryId,
     dns_records::DnsRecords,
     network::ExecMutScope,
-    probe::Remote,
     real_client::RealClient,
     resource::{
         CidrResource, DevicePoolResource, DnsResource, EditEffect, InternetResource, Resource,
@@ -28,7 +27,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     iter, mem,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Model of a particular client.
@@ -94,19 +93,7 @@ pub struct ModelClient {
 
     // TODO: Remove with classic ICE.
     #[debug(skip)]
-    connection_resets: Vec<Instant>,
-
-    // TODO: Remove with classic ICE.
-    /// Per Gateway, the instants at which this client sent a packet on that
-    /// connection.
-    #[debug(skip)]
-    gateway_send_times: BTreeMap<GatewayId, BTreeSet<Instant>>,
-
-    // TODO: Remove with classic ICE.
-    /// Per peer Client, the instants at which this client sent a packet on that
-    /// connection.
-    #[debug(skip)]
-    client_send_times: BTreeMap<ClientId, BTreeSet<Instant>>,
+    connection_resets: Vec<Timestamp>,
 
     /// Per peer, the pools the portal authorised us to reach it through.
     #[debug(skip)]
@@ -153,8 +140,6 @@ impl ModelClient {
             routes: Default::default(),
             gateways_by_site: Default::default(),
             connection_resets: Default::default(),
-            gateway_send_times: Default::default(),
-            client_send_times: Default::default(),
             outbound_peer_authorizations: Default::default(),
             inbound_peer_authorizations: Default::default(),
             rejected_inbound_peer_authorizations: Default::default(),
@@ -169,20 +154,20 @@ impl ModelClient {
         upstream_do53: Vec<UpstreamDo53>,
         upstream_doh: Vec<UpstreamDoH>,
         search_domain: Option<DomainName>,
-        now: Instant,
-        utc_now: Timestamp,
+        listen_port: u16,
+        now: Timestamp,
+        anchor: clock::Anchor,
     ) -> RealClient {
         let mut client_state = ClientState::new(
             self.key.0,
             Default::default(),
             self.internet_resource_active,
             now,
-            Duration::try_from(utc_now.as_duration()).unwrap(),
+            anchor,
         ); // Cheating a bit here by reusing the key as seed.
         client_state.update_interface_config(Interface {
             ipv4: self.tunnel_ip4,
             ipv6: self.tunnel_ip6,
-            upstream_dns: Vec::new(),
             upstream_do53,
             upstream_doh,
             search_domain,
@@ -194,6 +179,7 @@ impl ModelClient {
             client_state,
             self.malicious_behaviour,
             self.os,
+            listen_port,
             now,
         )
     }
@@ -417,7 +403,7 @@ impl ModelClient {
         self.authorizations.keys().copied()
     }
 
-    pub(crate) fn restart(&mut self, key: PrivateKey, now: Instant) {
+    pub(crate) fn restart(&mut self, key: PrivateKey, now: Timestamp) {
         self.routes.clear();
         self.gateways_by_site.clear();
 
@@ -434,13 +420,8 @@ impl ModelClient {
     pub(crate) fn fail_connections_to_gateways(
         &mut self,
         gateways: &BTreeSet<GatewayId>,
-        now: Instant,
+        now: Timestamp,
     ) {
-        // TODO: Remove with classic ICE.
-        for gateway in gateways {
-            self.gateway_send_times.remove(gateway);
-        }
-
         let affected = self
             .authorizations
             .iter()
@@ -479,14 +460,7 @@ impl ModelClient {
     ///
     /// Only the connection to that Gateway goes; the ICE state towards our peers, which
     /// `connection_resets` tracks, is untouched.
-    pub(crate) fn close_gateway_connection(
-        &mut self,
-        gateway: GatewayId,
-        resources: &BTreeSet<ResourceId>,
-    ) {
-        // TODO: Remove with classic ICE.
-        self.gateway_send_times.remove(&gateway);
-
+    pub(crate) fn close_gateway_connection(&mut self, resources: &BTreeSet<ResourceId>) {
         let affected = resources
             .iter()
             .copied()
@@ -504,15 +478,9 @@ impl ModelClient {
         }
     }
 
-    pub(crate) fn reset_connections(&mut self, now: Instant) {
-        // TODO: Remove with classic ICE: the reset instant and the send times only serve the loss windows.
+    pub(crate) fn reset_connections(&mut self, now: Timestamp) {
+        // TODO: Remove with classic ICE: the reset instant only serves the loss window.
         self.connection_resets.push(now);
-
-        // A reset tears the connection down; a subsequent packet re-establishes it
-        // (buffered, then sent) rather than hitting a dead WireGuard session, so the
-        // idle history that drives the re-key tolerance must start fresh.
-        self.gateway_send_times.clear();
-        self.client_send_times.clear();
 
         self.authorizations.clear();
         self.dns_resource_resolutions.clear();
@@ -624,25 +592,6 @@ impl ModelClient {
         }
     }
 
-    // TODO: Remove with classic ICE, together with its callers.
-    pub(crate) fn note_sent(&mut self, remote: Option<Remote>, now: Instant) {
-        match remote {
-            Some(Remote::Gateway(gateway)) => {
-                self.gateway_send_times
-                    .entry(gateway)
-                    .or_default()
-                    .insert(now);
-            }
-            Some(Remote::Client(client)) => {
-                self.client_send_times
-                    .entry(client)
-                    .or_default()
-                    .insert(now);
-            }
-            None => {}
-        }
-    }
-
     /// The client holds an authorization for `resource` through `gateway`, which it prefers for the
     /// resource's site from now on.
     pub(crate) fn connect_to_resource(&mut self, resource: ResourceId, gateway: GatewayId) {
@@ -751,7 +700,7 @@ impl ModelClient {
     ) {
         let listing = match listing {
             Ok((names, ttl, total)) => {
-                let note = (query.edns && names.len() < total)
+                let note = (query.edns.is_some() && names.len() < total)
                     .then(|| format!("Lists {} of {total} names", names.len()));
                 let records = names
                     .into_iter()
@@ -1406,34 +1355,8 @@ impl ModelClient {
     }
 
     // TODO: Remove with classic ICE.
-    pub(crate) fn last_packet_sent_to_gateway_before(
-        &self,
-        gateway: GatewayId,
-        at: Instant,
-    ) -> Option<Instant> {
-        self.gateway_send_times
-            .get(&gateway)?
-            .range(..at)
-            .next_back()
-            .copied()
-    }
-
-    // TODO: Remove with classic ICE.
-    pub(crate) fn last_packet_sent_to_client_before(
-        &self,
-        client: ClientId,
-        at: Instant,
-    ) -> Option<Instant> {
-        self.client_send_times
-            .get(&client)?
-            .range(..at)
-            .next_back()
-            .copied()
-    }
-
-    // TODO: Remove with classic ICE.
     /// Checks whether the given instant falls within a time period T .. T + ICE_TIMEOUT where T marks every point in time where we reset all our connections.
-    pub(crate) fn has_reset_connections_within_ice_timeout(&self, at: Instant) -> bool {
+    pub(crate) fn has_reset_connections_within_ice_timeout(&self, at: Timestamp) -> bool {
         let ice_timeout = Duration::from_millis(22_000); // TODO: Figure out why this isn't exactly ICE timeout but longer?
 
         self.connection_resets
@@ -1553,34 +1476,6 @@ impl ExecMutScope for ModelClient {
     type Guard = ();
 
     fn enter(&self) -> Self::Guard {}
-}
-
-pub(crate) fn internet_resource_rejects(addr: IpAddr) -> bool {
-    match addr {
-        IpAddr::V4(addr) => {
-            addr.is_private()
-                || addr.is_loopback()
-                || addr.is_link_local()
-                || is_cgnat(addr)
-                || addr.is_multicast()
-                || is_reserved(addr)
-        }
-        IpAddr::V6(addr) => {
-            addr.is_loopback()
-                || addr.to_ipv4_mapped().is_some()
-                || addr.is_unique_local()
-                || addr.is_unicast_link_local()
-                || addr.is_multicast()
-        }
-    }
-}
-
-fn is_cgnat(addr: Ipv4Addr) -> bool {
-    matches!(addr.octets(), [100, 64..=127, _, _])
-}
-
-fn is_reserved(addr: Ipv4Addr) -> bool {
-    matches!(addr.octets(), [240..=255, _, _, _])
 }
 
 pub(crate) fn is_resource_proxy(addr: IpAddr) -> bool {

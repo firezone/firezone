@@ -84,8 +84,7 @@ defmodule Portal.Okta.Sync do
   end
 
   defp sync(%Okta.Directory{} = directory) do
-    client = Okta.APIClient.new(directory)
-    access_token = get_access_token!(client, directory)
+    {client, access_token} = get_access_token!(Okta.APIClient.new(directory), directory)
     verify_access_token!(client, access_token, directory)
     synced_at = DateTime.utc_now()
 
@@ -122,13 +121,33 @@ defmodule Portal.Okta.Sync do
     )
   end
 
+  @token_cache Portal.Okta.TokenCache
+
+  @doc """
+  Returns the client to use and its access token, cached per directory.
+
+  A token is bound to the throwaway DPoP key of the client that fetched it, so
+  the cache keeps the two together and the returned client carries that key.
+  """
   def get_access_token!(client, directory) do
     Logger.debug("Getting access token", okta_directory_id: directory.id)
 
-    case Okta.APIClient.fetch_access_token(client) do
-      {:ok, access_token} ->
+    cache_key =
+      {:okta_access_token, directory.id, directory.okta_domain, directory.client_id,
+       directory.kid}
+
+    result =
+      Portal.TokenCache.fetch(@token_cache, cache_key, fn ->
+        with {:ok, %{token: token, expires_in: expires_in}} <-
+               Okta.APIClient.fetch_token(client) do
+          {:ok, %{token: {token, client.dpop_key}, expires_in: expires_in}}
+        end
+      end)
+
+    case result do
+      {:ok, {access_token, dpop_key}} ->
         Logger.debug("Successfully obtained access token", okta_directory_id: directory.id)
-        access_token
+        {%{client | dpop_key: dpop_key}, access_token}
 
       {:error, error} ->
         Logger.debug("Failed to get access token",
@@ -246,7 +265,12 @@ defmodule Portal.Okta.Sync do
 
       [] ->
         users = keep_users(directory, users)
-        batch_upsert_identities(directory, synced_at, Enum.map(users, &identity_attrs(&1, directory.id)))
+
+        batch_upsert_identities(
+          directory,
+          synced_at,
+          Enum.map(users, &identity_attrs(&1, directory.id))
+        )
     end
   end
 
@@ -333,7 +357,8 @@ defmodule Portal.Okta.Sync do
   defp sync_all_memberships!(client, token, directory, synced_at) do
     Logger.debug("Syncing group memberships", okta_directory_id: directory.id)
 
-    group_idp_ids = Database.get_synced_group_idp_ids(directory.account_id, directory.id, synced_at)
+    group_idp_ids =
+      Database.get_synced_group_idp_ids(directory.account_id, directory.id, synced_at)
 
     Logger.debug("Found synced groups",
       okta_directory_id: directory.id,
@@ -458,7 +483,13 @@ defmodule Portal.Okta.Sync do
           is_binary(get_in(user, ["profile", "email"])),
           do: id
 
-    owned = DirectorySync.owned_idp_ids(directory.account_id, issuer(directory), directory.id, inactive_ids)
+    owned =
+      DirectorySync.owned_idp_ids(
+        directory.account_id,
+        issuer(directory),
+        directory.id,
+        inactive_ids
+      )
 
     for {user, state} <- users,
         state == :active or (state == :inactive and MapSet.member?(owned, user["id"])),
@@ -485,7 +516,8 @@ defmodule Portal.Okta.Sync do
 
   def issuer(directory), do: "https://#{directory.okta_domain}"
 
-  def get_directory(account_id, directory_id), do: Database.get_directory(account_id, directory_id)
+  def get_directory(account_id, directory_id),
+    do: Database.get_directory(account_id, directory_id)
 
   @doc """
   The identity attributes for an Okta user, as the identity upsert expects them.
@@ -536,7 +568,9 @@ defmodule Portal.Okta.Sync do
   end
 
   def upsert_group(directory, synced_at, group) do
-    {:ok, _} = Database.batch_upsert_groups(directory.account_id, directory.id, synced_at, [group])
+    {:ok, _} =
+      Database.batch_upsert_groups(directory.account_id, directory.id, synced_at, [group])
+
     :ok
   end
 
@@ -548,7 +582,13 @@ defmodule Portal.Okta.Sync do
     member_ids = fetch_group_members!(group_idp_id, client, token, directory)
 
     directory.account_id
-    |> Database.commit_group_members(issuer(directory), directory.id, synced_at, group_idp_id, member_ids)
+    |> Database.commit_group_members(
+      issuer(directory),
+      directory.id,
+      synced_at,
+      group_idp_id,
+      member_ids
+    )
     |> committed!(directory, :batch_upsert_memberships)
   end
 
@@ -807,12 +847,20 @@ defmodule Portal.Okta.Sync do
 
     # Memberships and prune land together, so a crash between them cannot
     # leave a group with stale members that nothing revokes.
-    def commit_group_members(account_id, issuer, directory_id, synced_at, group_idp_id, member_ids) do
+    def commit_group_members(
+          account_id,
+          issuer,
+          directory_id,
+          synced_at,
+          group_idp_id,
+          member_ids
+        ) do
       tuples = member_ids |> Enum.uniq() |> Enum.map(&{group_idp_id, &1})
 
       Safe.unscoped()
       |> Safe.transaction(fn ->
-        with {:ok, _} <- batch_upsert_memberships(account_id, issuer, directory_id, synced_at, tuples) do
+        with {:ok, _} <-
+               batch_upsert_memberships(account_id, issuer, directory_id, synced_at, tuples) do
           deleted =
             Portal.DirectorySync.prune_group_memberships(
               account_id,
@@ -826,14 +874,28 @@ defmodule Portal.Okta.Sync do
       end)
     end
 
-    def commit_user_memberships(account_id, issuer, directory_id, synced_at, user_idp_id, group_idp_ids) do
+    def commit_user_memberships(
+          account_id,
+          issuer,
+          directory_id,
+          synced_at,
+          user_idp_id,
+          group_idp_ids
+        ) do
       tuples = group_idp_ids |> Enum.uniq() |> Enum.map(&{&1, user_idp_id})
 
       Safe.unscoped()
       |> Safe.transaction(fn ->
-        with {:ok, _} <- batch_upsert_memberships(account_id, issuer, directory_id, synced_at, tuples) do
+        with {:ok, _} <-
+               batch_upsert_memberships(account_id, issuer, directory_id, synced_at, tuples) do
           {deleted, _} =
-            delete_unsynced_user_memberships(account_id, issuer, directory_id, user_idp_id, synced_at)
+            delete_unsynced_user_memberships(
+              account_id,
+              issuer,
+              directory_id,
+              user_idp_id,
+              synced_at
+            )
 
           {:ok, deleted}
         end
@@ -1045,7 +1107,13 @@ defmodule Portal.Okta.Sync do
 
     # Cleanup functions
 
-    defp delete_unsynced_user_memberships(account_id, issuer, directory_id, user_idp_id, synced_at) do
+    defp delete_unsynced_user_memberships(
+           account_id,
+           issuer,
+           directory_id,
+           user_idp_id,
+           synced_at
+         ) do
       from(m in Portal.Membership,
         join: g in Portal.Group,
         on: m.group_id == g.id and m.account_id == g.account_id,

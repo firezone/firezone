@@ -89,9 +89,7 @@ defmodule Portal.Req.SSRFProtectionTest do
     end
 
     request =
-      protected_request("https://[2606:4700:4700::1111]:8443/events", adapter,
-        resolver: resolver
-      )
+      protected_request("https://[2606:4700:4700::1111]:8443/events", adapter, resolver: resolver)
 
     assert {:ok, %Req.Response{status: 204}} = Req.get(request)
     assert_receive {:request, pinned_request}
@@ -115,7 +113,9 @@ defmodule Portal.Req.SSRFProtectionTest do
 
   test "fails closed when a hostname has no DNS answers" do
     resolver = fn _host, _family -> {:error, :nxdomain} end
-    request = protected_request("https://missing.example.com", unreachable_adapter(), resolver: resolver)
+
+    request =
+      protected_request("https://missing.example.com", unreachable_adapter(), resolver: resolver)
 
     assert {:error, %UnsafeURLError{reason: :nxdomain}} = Req.get(request)
   end
@@ -141,6 +141,20 @@ defmodule Portal.Req.SSRFProtectionTest do
     assert pinned_request.url.host == "8.8.8.8"
     assert Req.Request.get_header(pinned_request, "host") == ["logs.example.com:8443"]
     assert pinned_request.options[:connect_options][:hostname] == "logs.example.com"
+  end
+
+  test "records the checked address on the response" do
+    resolver = fn
+      ~c"logs.example.com", :inet -> {:ok, [{8, 8, 8, 8}]}
+      ~c"logs.example.com", :inet6 -> {:error, :nxdomain}
+    end
+
+    adapter = fn request -> {request, Req.Response.new(status: 204)} end
+
+    request = protected_request("https://logs.example.com", adapter, resolver: resolver)
+
+    assert {:ok, response} = Req.get(request)
+    assert Req.Response.get_private(response, :ssrf_protection_address) == {8, 8, 8, 8}
   end
 
   # The other pinning tests stub the adapter, so they never reach the tagged

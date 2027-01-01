@@ -59,7 +59,9 @@ defmodule PortalWeb.Components.FormTest do
 
     test "echoes only what the browser submitted for a redacted field" do
       html =
-        password_html(:hec_token, %Splunk.LogSink{hec_token: "stored-secret"}, %{"hec_token" => "typed"})
+        password_html(:hec_token, %Splunk.LogSink{hec_token: "stored-secret"}, %{
+          "hec_token" => "typed"
+        })
 
       refute html =~ "stored-secret"
       assert html =~ ~s(value="typed")
@@ -78,7 +80,11 @@ defmodule PortalWeb.Components.FormTest do
     end
 
     test "drops required and offers to keep a stored secret" do
-      input = password_input(:hec_token, Ecto.Changeset.change(%Splunk.LogSink{hec_token: "stored-secret"}))
+      input =
+        password_input(
+          :hec_token,
+          Ecto.Changeset.change(%Splunk.LogSink{hec_token: "stored-secret"})
+        )
 
       assert Floki.attribute(input, "required") == []
       assert Floki.attribute(input, "placeholder") == ["Leave blank to keep the current value"]
@@ -99,7 +105,8 @@ defmodule PortalWeb.Components.FormTest do
     test "keeps a typed virtual field required" do
       # A virtual, redacted field like a password confirmation never has a
       # saved value, however much is typed into it.
-      changeset = Ecto.Changeset.cast(%APIToken{}, %{"secret_fragment" => "typed"}, [:secret_fragment])
+      changeset =
+        Ecto.Changeset.cast(%APIToken{}, %{"secret_fragment" => "typed"}, [:secret_fragment])
 
       input = password_input(:secret_fragment, changeset)
 
@@ -175,7 +182,11 @@ defmodule PortalWeb.Components.FormTest do
 
     test "marks the first grouped option selected when there is no prompt and no value" do
       html =
-        select_html(type: "group_select", value: nil, options: [{"Group", [{"A", "a"}, {"B", "b"}]}])
+        select_html(
+          type: "group_select",
+          value: nil,
+          options: [{"Group", [{"A", "a"}, {"B", "b"}]}]
+        )
 
       assert [option] = selected_options(html)
       assert Floki.attribute(option, "value") == ["a"]

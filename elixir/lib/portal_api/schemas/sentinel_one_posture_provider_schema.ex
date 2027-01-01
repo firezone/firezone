@@ -6,8 +6,7 @@ defmodule PortalAPI.Schemas.SentinelOnePostureProvider do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.SentinelOne.PostureProvider,
-             internal: [:error_email_count]}
+             for: Portal.SentinelOne.PostureProvider, internal: [:error_email_count]}
     OpenApiSpex.schema(%{
       title: "SentinelOnePostureProvider",
       description: "SentinelOne posture provider",
@@ -44,8 +43,8 @@ defmodule PortalAPI.Schemas.SentinelOnePostureProvider do
       ]
     })
 
-    def map(%Portal.SentinelOne.PostureProvider{posture_provider: %{name: name}}, _map), do: %{type: "sentinelone", name: name}
-
+    def map(%Portal.SentinelOne.PostureProvider{posture_provider: %{name: name}}, _map),
+      do: %{type: "sentinelone", name: name}
   end
 
   defmodule UpdateRequest do

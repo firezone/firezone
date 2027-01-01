@@ -23,7 +23,9 @@ defmodule Portal.Policies.ConditionTest do
 
   describe "changeset/3 with remote_ip_location_region" do
     test "valid with is_in and country codes" do
-      cs = changeset(%{property: :remote_ip_location_region, operator: :is_in, values: ["US", "CA"]})
+      cs =
+        changeset(%{property: :remote_ip_location_region, operator: :is_in, values: ["US", "CA"]})
+
       assert cs.valid?
     end
 

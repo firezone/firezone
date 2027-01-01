@@ -6,10 +6,10 @@ license = { workspace = true }
 
 [dependencies]
 anyhow = { workspace = true }
-axum = { workspace = true, features = ["http1", "tokio", "query"] }
 backoff = { workspace = true }
 bin-shared = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
+clock = { workspace = true }
 eventloop-budget = { workspace = true }
 futures = { workspace = true }
 git-sha = { workspace = true }
@@ -22,7 +22,7 @@ opentelemetry_sdk = { workspace = true }
 otel-attributes = { workspace = true }
 otel-azure-export = { workspace = true }
 otel-instruments = { workspace = true }
-phoenix-channel = { workspace = true }
+portal-socket = { workspace = true }
 rand = { workspace = true }
 relay-server-proto = { workspace = true }
 rustls = { workspace = true }

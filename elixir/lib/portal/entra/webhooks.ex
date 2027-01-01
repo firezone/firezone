@@ -30,7 +30,8 @@ defmodule Portal.Entra.Webhooks do
         |> Enum.uniq()
         |> in_scope(directory)
 
-      (Enum.map(lifecycle, &lifecycle_job(directory, &1)) ++ Enum.map(changes, &change_job(directory, &1)))
+      (Enum.map(lifecycle, &lifecycle_job(directory, &1)) ++
+         Enum.map(changes, &change_job(directory, &1)))
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq_by(& &1.changes)
       |> Enum.each(fn changeset ->
@@ -215,7 +216,8 @@ defmodule Portal.Entra.Webhooks do
       from(g in Portal.Group,
         where: g.account_id == ^directory.account_id,
         where: g.directory_id == ^directory.id,
-        where: g.idp_id in ^idp_ids or fragment("? && ?::text[]", g.nested_group_idp_ids, ^idp_ids),
+        where:
+          g.idp_id in ^idp_ids or fragment("? && ?::text[]", g.nested_group_idp_ids, ^idp_ids),
         select: {g.idp_id, g.nested_group_idp_ids}
       )
       |> Safe.unscoped()

@@ -15,10 +15,16 @@ defmodule Portal.SlugRegistry do
 
   @type account_id :: Ecto.UUID.t()
   @type region :: :us | :eu | :on_prem
-  @type entry :: %{slug: String.t(), account_id: account_id(), region: String.t(), inserted_at: String.t() | nil}
+  @type entry :: %{
+          slug: String.t(),
+          account_id: account_id(),
+          region: String.t(),
+          inserted_at: String.t() | nil
+        }
   @type unavailable :: {:error, :unavailable}
 
-  @callback claim(slug :: String.t(), account_id(), region()) :: :ok | {:error, :taken} | unavailable()
+  @callback claim(slug :: String.t(), account_id(), region()) ::
+              :ok | {:error, :taken} | unavailable()
   @callback release(slug :: String.t(), account_id()) :: :ok | unavailable()
   @callback lookup(slug :: String.t()) :: {:ok, entry()} | :not_found | unavailable()
   @callback transfer(account_id(), region()) :: {:ok, non_neg_integer()} | unavailable()

@@ -37,7 +37,7 @@ switch ($Algorithm) {
     'EcdsaP256' {
         $parameters.KeyAlgorithm = 'ECDSA_nistP256'
         # `CurveName` makes the certificate name its curve by OID instead of spelling out the curve
-        # parameters, which is the encoding `x509-claims` reads the key algorithm from.
+        # parameters, which is the encoding `managed-certificate-claims` reads the key algorithm from.
         $parameters.CurveExport = 'CurveName'
     }
 }

@@ -53,7 +53,8 @@ defmodule Portal.TokenFixtures do
         :secret_fragment,
         :secret_salt,
         :secret_hash,
-        :expires_at
+        :expires_at,
+        :enrollment_limit
       ])
       |> Ecto.Changeset.put_assoc(:account, account)
       |> Ecto.Changeset.put_assoc(:actor, actor)
@@ -172,8 +173,8 @@ defmodule Portal.TokenFixtures do
   """
   def encode_api_token(token) do
     config = Portal.Config.fetch_env!(:portal, Portal.Tokens)
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt) <> "api_client"
+    [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+    salt = base_salt <> "api_client"
     body = {token.account_id, token.id, token.secret_fragment}
 
     "." <> Plug.Crypto.sign(key_base, salt, body)
@@ -197,8 +198,8 @@ defmodule Portal.TokenFixtures do
   """
   def encode_token(token) do
     config = Portal.Config.fetch_env!(:portal, Portal.Tokens)
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt) <> "client"
+    [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+    salt = base_salt <> "client"
     body = {token.account_id, token.id, token.secret_fragment}
     nonce = token.secret_nonce || ""
 
@@ -221,8 +222,8 @@ defmodule Portal.TokenFixtures do
 
   defp encode_infrastructure_token(token, type, account_id) do
     config = Portal.Config.fetch_env!(:portal, Portal.Tokens)
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt) <> type
+    [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+    salt = base_salt <> type
     body = {account_id, token.id, token.secret_fragment}
 
     "." <> Plug.Crypto.sign(key_base, salt, body)

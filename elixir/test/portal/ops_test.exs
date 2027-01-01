@@ -4,13 +4,6 @@ defmodule Portal.OpsTest do
   import Portal.AccountFixtures
   import Portal.ActorFixtures
   import Portal.OutboundEmailTestHelpers
-  import Portal.GroupFixtures
-  import Portal.IdentityFixtures
-  import Portal.DeviceFixtures
-  import Portal.PolicyFixtures
-  import Portal.RelayFixtures
-  import Portal.ResourceFixtures
-  import Portal.TokenFixtures
   import Portal.ObanJobFixtures
   import Portal.SlugRegistryHelpers
   import ExUnit.CaptureLog
@@ -137,47 +130,20 @@ defmodule Portal.OpsTest do
       end
     end
 
-    test "deletes account along with all related entities" do
-      account = account_fixture()
-      group_fixture(account: account)
-      actor_fixture(type: :account_user, account: account)
-      identity_fixture(account: account)
-      client_fixture(account: account)
-      gateway_fixture(account: account)
-      policy_fixture(account: account)
-      relay_fixture(account: account)
-      resource_fixture(account: account)
-      api_token_fixture(account: account)
-
-      account =
-        update_account(account, %{is_disabled: true, disabled_reason: "Testing"})
-
-      assert delete_disabled_account(account.id) == :ok
-
-      assert_raise Ecto.NoResultsError, fn ->
-        delete_disabled_account(account.id)
-      end
-
-      refute Repo.one(Portal.Account)
-    end
-
-    test "queues the cancellation of the account's Stripe subscriptions" do
-      account =
-        update_account(account_fixture(), %{
-          is_disabled: true,
-          metadata: %{stripe: %{customer_id: "cus_deleted"}}
-        })
+    test "queues the delete and leaves the account until the job runs" do
+      account = update_account(account_fixture(), %{is_disabled: true})
 
       assert delete_disabled_account(account.id) == :ok
 
       assert [job] =
                jobs_for_worker_and_arg(
-                 "Portal.Workers.DeleteSubscription",
-                 "customer_id",
-                 "cus_deleted"
+                 "Portal.Workers.DeleteDisabledAccount",
+                 "account_id",
+                 account.id
                )
 
-      assert job.args == %{"customer_id" => "cus_deleted"}
+      assert job.args == %{"account_id" => account.id}
+      assert Repo.get_by(Portal.Account, id: account.id)
     end
   end
 
@@ -198,7 +164,12 @@ defmodule Portal.OpsTest do
       output = capture_io("n\n", fn -> assert :aborted = sync_stripe_customers() end)
 
       assert output =~ "Aborted."
-      assert jobs_for_worker_and_arg("Portal.Workers.SyncStripeCustomer", "account_id", account.id) == []
+
+      assert jobs_for_worker_and_arg(
+               "Portal.Workers.SyncStripeCustomer",
+               "account_id",
+               account.id
+             ) == []
     end
 
     test "queues a sync for every account with a Stripe customer" do
@@ -208,8 +179,19 @@ defmodule Portal.OpsTest do
       output = capture_io("y\n", fn -> assert {:ok, 1} = sync_stripe_customers() end)
 
       assert output =~ "Queued 1 Stripe sync job(s)."
-      assert [_job] = jobs_for_worker_and_arg("Portal.Workers.SyncStripeCustomer", "account_id", account.id)
-      assert jobs_for_worker_and_arg("Portal.Workers.SyncStripeCustomer", "account_id", no_customer.id) == []
+
+      assert [_job] =
+               jobs_for_worker_and_arg(
+                 "Portal.Workers.SyncStripeCustomer",
+                 "account_id",
+                 account.id
+               )
+
+      assert jobs_for_worker_and_arg(
+               "Portal.Workers.SyncStripeCustomer",
+               "account_id",
+               no_customer.id
+             ) == []
     end
   end
 
@@ -220,7 +202,9 @@ defmodule Portal.OpsTest do
 
       assert {:ok, %{slug: "new_slug"}} = set_account_slug(account.id, " New_Slug ")
 
-      slugs = Portal.Repo.all_by(Portal.AccountSlug, account_id: account.id) |> Enum.map(& &1.slug)
+      slugs =
+        Portal.Repo.all_by(Portal.AccountSlug, account_id: account.id) |> Enum.map(& &1.slug)
+
       assert Enum.sort(slugs) == Enum.sort([old_slug, "new_slug"])
     end
 
@@ -228,7 +212,9 @@ defmodule Portal.OpsTest do
       account = account_fixture()
 
       assert {:error, changeset} = set_account_slug(account.id, "new-slug")
-      assert %{slug: ["may only contain lowercase letters, numbers, and underscores"]} = errors_on(changeset)
+
+      assert %{slug: ["may only contain lowercase letters, numbers, and underscores"]} =
+               errors_on(changeset)
     end
   end
 
@@ -284,8 +270,11 @@ defmodule Portal.OpsTest do
       use_azure_registry(:us)
 
       stub_registry(fn
-        %{method: "POST"} = conn -> send_resp(conn, 409, "")
-        %{method: "GET"} = conn -> Req.Test.json(conn, entity("contested", Ecto.UUID.generate(), "eu"))
+        %{method: "POST"} = conn ->
+          send_resp(conn, 409, "")
+
+        %{method: "GET"} = conn ->
+          Req.Test.json(conn, entity("contested", Ecto.UUID.generate(), "eu"))
       end)
 
       output = capture_io("y\n", fn -> assert {:ok, 0} = backfill_slug_registry() end)
@@ -301,7 +290,9 @@ defmodule Portal.OpsTest do
 
       output =
         capture_io("y\n", fn ->
-          capture_log(fn -> assert {:error, :slug_registry_unavailable} = backfill_slug_registry() end)
+          capture_log(fn ->
+            assert {:error, :slug_registry_unavailable} = backfill_slug_registry()
+          end)
         end)
 
       assert output =~ "The slug registry is unavailable."
@@ -345,12 +336,16 @@ defmodule Portal.OpsTest do
 
       assert {:ok, _job} =
                Oban.insert(
-                 DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: scheduled_deletion_at)
+                 DeleteAccount.new(%{"account_id" => account.id},
+                   scheduled_at: scheduled_deletion_at
+                 )
                )
 
       assert {:ok, 0} = schedule_missing_account_deletion_jobs()
 
-      assert length(jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id)) ==
+      assert length(
+               jobs_for_worker_and_arg("Portal.Workers.DeleteAccount", "account_id", account.id)
+             ) ==
                1
     end
   end
@@ -362,7 +357,9 @@ defmodule Portal.OpsTest do
       business = business_account_fixture()
 
       enterprise =
-        update_account(account_fixture(), metadata: %{stripe: %{product_name: "Enterprise (Annual)"}})
+        update_account(account_fixture(),
+          metadata: %{stripe: %{product_name: "Enterprise (Annual)"}}
+        )
 
       unknown = account_fixture()
       limited = update_account(team_account_fixture(), limits: %{relay_throughput_mbps: 100})

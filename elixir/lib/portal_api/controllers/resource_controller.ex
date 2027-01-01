@@ -15,7 +15,9 @@ defmodule PortalAPI.ResourceController do
   @client_ids ["7cb89288-1fb3-433e-a522-2d087e45988d", "cc9f561a-444d-4083-ab38-0abc6cf2314c"]
 
   @listed_devices %{"device" => %{"field" => "id", "op" => "in", "value" => @client_ids}}
-  @own_devices %{"device" => %{"field" => "actor_id", "op" => "eq", "value" => %{"subject" => "actor_id"}}}
+  @own_devices %{
+    "device" => %{"field" => "actor_id", "op" => "eq", "value" => %{"subject" => "actor_id"}}
+  }
   @all_devices %{
     "device" => %{"field" => "account_id", "op" => "eq", "value" => %{"subject" => "account_id"}}
   }
@@ -99,13 +101,18 @@ defmodule PortalAPI.ResourceController do
     },
     "convert_to_device_pool" => %OpenApiSpex.Example{
       summary: "Convert a Resource to a device pool",
-      value: %{"resource" => %{"type" => "device_pool", "device_membership_criteria" => @actor_group}}
+      value: %{
+        "resource" => %{"type" => "device_pool", "device_membership_criteria" => @actor_group}
+      }
     }
   }
 
   @resource_examples %{
     "ip" => %OpenApiSpex.Example{summary: "IP Resource", value: %{"data" => @ip_resource}},
-    "device_pool" => %OpenApiSpex.Example{summary: "Device pool", value: %{"data" => @device_pool}}
+    "device_pool" => %OpenApiSpex.Example{
+      summary: "Device pool",
+      value: %{"data" => @device_pool}
+    }
   }
 
   @list_examples %{
@@ -122,7 +129,12 @@ defmodule PortalAPI.ResourceController do
   operation :index,
     summary: "List Resources",
     parameters: [
-      limit: [in: :query, description: "Limit Resources returned", schema: PortalAPI.Pagination.limit_schema(), example: 10],
+      limit: [
+        in: :query,
+        description: "Limit Resources returned",
+        schema: PortalAPI.Pagination.limit_schema(),
+        example: 10
+      ],
       page_cursor: [in: :query, description: "Next/Prev page cursor", type: :string],
       name: [
         in: :query,

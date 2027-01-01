@@ -1,7 +1,7 @@
 defmodule Portal.Ops do
   alias __MODULE__.Database
   alias Portal.{Banner, Billing, EmailSuppression, Mailer, SlugRegistry}
-  alias Portal.Workers.{DeleteAccount, SyncStripeCustomer}
+  alias Portal.Workers.{DeleteAccount, DeleteDisabledAccount, SyncStripeCustomer}
   alias Portal.Ops.AuthProviderNotices
 
   @max_bcc_per_message 50
@@ -141,11 +141,12 @@ defmodule Portal.Ops do
   end
 
   @doc """
-  Deletes a disabled account at once and queues the cancellation of its Stripe subscriptions
-  and the delete of its profile photos.
+  Queues the delete of a disabled account. The job also queues the cancellation of its Stripe
+  subscriptions and the delete of its profile photos and device CA.
   """
   def delete_disabled_account(id) do
-    {:ok, _account} = Database.delete_disabled_account(id)
+    %Portal.Account{} = Database.get_disabled_account!(id)
+    {:ok, _job} = DeleteDisabledAccount.insert(id)
     :ok
   end
 
@@ -227,7 +228,10 @@ defmodule Portal.Ops do
   def schedule_missing_account_deletion_jobs do
     Database.accounts_missing_deletion_jobs()
     |> Enum.reduce_while({:ok, 0}, fn account, {:ok, count} ->
-      job = DeleteAccount.new(%{"account_id" => account.id}, scheduled_at: account.scheduled_deletion_at)
+      job =
+        DeleteAccount.new(%{"account_id" => account.id},
+          scheduled_at: account.scheduled_deletion_at
+        )
 
       case Oban.insert(job) do
         {:ok, %Oban.Job{conflict?: true}} -> {:cont, {:ok, count}}
@@ -253,7 +257,7 @@ defmodule Portal.Ops do
     end)
   end
 
-  @doc"""
+  @doc """
   Set a banner for all accounts. Banners can render HTML tags.
   The available colors are: :warning, :info, :error, :success, :announcement
   """
@@ -359,12 +363,14 @@ defmodule Portal.Ops do
       |> Map.keys()
       |> Database.get_account_admin_emails_by_account()
       |> Enum.map(fn {account_id, emails} ->
-        {account_id, emails |> Enum.map(&EmailSuppression.normalize_email/1) |> Enum.uniq() |> Enum.sort()}
+        {account_id,
+         emails |> Enum.map(&EmailSuppression.normalize_email/1) |> Enum.uniq() |> Enum.sort()}
       end)
       |> Enum.reject(fn {_account_id, emails} -> emails == [] end)
       |> split_dormant_accounts()
 
-    emails_by_account = Enum.sort_by(emails_by_account, fn {id, _} -> notices_by_account[id].slug end)
+    emails_by_account =
+      Enum.sort_by(emails_by_account, fn {id, _} -> notices_by_account[id].slug end)
 
     if dormant != [] do
       IO.puts("Skipping #{length(dormant)} dormant account(s) with no sessions on record.")
@@ -385,11 +391,15 @@ defmodule Portal.Ops do
     end)
 
     count = Enum.sum(Enum.map(emails_by_account, fn {_, emails} -> length(emails) end))
-    IO.puts("About to queue #{provider} notices for #{count} admin recipient(s) across #{length(emails_by_account)} account(s). Continue? [y/N]")
+
+    IO.puts(
+      "About to queue #{provider} notices for #{count} admin recipient(s) across #{length(emails_by_account)} account(s). Continue? [y/N]"
+    )
 
     case IO.gets("") do
       answer when answer in ["y\n", "Y\n"] ->
         enqueue_auth_provider_notices(emails_by_account, notices, provider)
+
       _ ->
         IO.puts("Aborted.")
         :aborted
@@ -404,6 +414,7 @@ defmodule Portal.Ops do
     |> Enum.with_index()
     |> Enum.each(fn {window, index} ->
       opts = send_window_job_opts(first_send_at, index)
+
       Enum.each(window, fn {account_id, emails} ->
         email = AuthProviderNotices.email(provider, Map.fetch!(notices, account_id))
         enqueue_auth_provider_notice(email, emails, opts)
@@ -565,7 +576,9 @@ defmodule Portal.Ops do
        ) do
     admin_emails
     |> Enum.chunk_every(@max_bcc_per_message)
-    |> Enum.each(&enqueue_admin_email(&1, account_id, subject, html_body, plaintext_body, job_opts))
+    |> Enum.each(
+      &enqueue_admin_email(&1, account_id, subject, html_body, plaintext_body, job_opts)
+    )
   end
 
   defp enqueue_admin_email(
@@ -618,7 +631,9 @@ defmodule Portal.Ops do
     account_ids
     |> Enum.with_index()
     |> Enum.map(fn {account_id, index} ->
-      SyncStripeCustomer.new(%{account_id: account_id}, schedule_in: div(index, @stripe_syncs_per_second))
+      SyncStripeCustomer.new(%{account_id: account_id},
+        schedule_in: div(index, @stripe_syncs_per_second)
+      )
     end)
     |> Oban.insert_all()
     |> length()
@@ -632,7 +647,10 @@ defmodule Portal.Ops do
           {:cont, {:ok, count + 1}}
 
         {:error, :taken} ->
-          IO.puts("#{slug}: another account holds this slug in the registry, skipped (account #{account_id})")
+          IO.puts(
+            "#{slug}: another account holds this slug in the registry, skipped (account #{account_id})"
+          )
+
           {:cont, {:ok, count}}
 
         {:error, :unavailable} ->
@@ -659,24 +677,11 @@ defmodule Portal.Ops do
   defmodule Database do
     import Ecto.Query
     alias Portal.{Account, Actor, ExternalIdentity, Safe}
-    alias Portal.Workers.DeleteSubscription
 
-    def delete_disabled_account(id) do
-      Safe.transact(fn ->
-        account =
-          from(a in Account,
-            where: a.id == ^id,
-            where: a.is_disabled == true
-          )
-          |> Safe.unscoped()
-          |> Safe.one!()
-
-        with {:ok, account} <- account |> Safe.unscoped() |> Safe.delete(),
-             {:ok, _job} <- maybe_insert_delete_subscription_job(account),
-             {:ok, _job} <- Portal.Avatars.DeleteAccount.insert(account.id) do
-          {:ok, account}
-        end
-      end)
+    def get_disabled_account!(id) do
+      from(a in Account, where: a.id == ^id and a.is_disabled)
+      |> Safe.unscoped()
+      |> Safe.one!()
     end
 
     def set_account_slug(account_id, slug) do
@@ -715,33 +720,63 @@ defmodule Portal.Ops do
     def entra_auth_provider_notices(account_ids) do
       from(a in Account,
         as: :accounts,
-        join: i in ExternalIdentity, as: :identities, on: i.account_id == a.id,
-        join: u in Actor, on: u.account_id == a.id and u.id == i.actor_id,
+        join: i in ExternalIdentity,
+        as: :identities,
+        on: i.account_id == a.id,
+        join: u in Actor,
+        on: u.account_id == a.id and u.id == i.actor_id,
         where: a.is_disabled == false and is_nil(a.scheduled_deletion_at),
         where: u.is_disabled == false and u.type in [:account_admin_user, :account_user],
         where: fragment("? ~ ?", i.issuer, ^@entra_issuer_pattern),
-        where: exists(from(p in Portal.Entra.AuthProvider,
-          where: p.account_id == parent_as(:accounts).id and p.is_disabled == false,
-          select: 1)),
-        where: not exists(from(p in Portal.Entra.AuthProvider,
-          where: p.account_id == parent_as(:accounts).id and p.is_disabled == false,
-          where: fragment("lower(split_part(?, '/', 4)) = ANY(SELECT unnest(?)::text)",
-            parent_as(:identities).issuer, p.tenant_ids),
-          select: 1)),
-        select: %{account_id: a.id, name: a.name, slug: a.slug,
+        where:
+          exists(
+            from(p in Portal.Entra.AuthProvider,
+              where: p.account_id == parent_as(:accounts).id and p.is_disabled == false,
+              select: 1
+            )
+          ),
+        where:
+          not exists(
+            from(p in Portal.Entra.AuthProvider,
+              where: p.account_id == parent_as(:accounts).id and p.is_disabled == false,
+              where:
+                fragment(
+                  "lower(split_part(?, '/', 4)) = ANY(SELECT unnest(?)::text)",
+                  parent_as(:identities).issuer,
+                  p.tenant_ids
+                ),
+              select: 1
+            )
+          ),
+        select: %{
+          account_id: a.id,
+          name: a.name,
+          slug: a.slug,
           tenant_id: fragment("lower(split_part(?, '/', 4))", i.issuer),
-          domain: fragment("lower(split_part(btrim(?::text), '@', 2))", i.email)}
+          domain: fragment("lower(split_part(btrim(?::text), '@', 2))", i.email)
+        }
       )
       |> filter_notice_accounts(account_ids)
       |> Safe.unscoped()
       |> Safe.all()
       |> Enum.group_by(&{&1.account_id, &1.name, &1.slug})
       |> Enum.map(fn {{account_id, name, slug}, rows} ->
-        tenants = rows |> Enum.group_by(& &1.tenant_id)
+        tenants =
+          rows
+          |> Enum.group_by(& &1.tenant_id)
           |> Enum.map(fn {id, identities} ->
-            %{id: id, domains: identities |> Enum.map(& &1.domain) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq() |> Enum.sort()}
+            %{
+              id: id,
+              domains:
+                identities
+                |> Enum.map(& &1.domain)
+                |> Enum.reject(&(&1 in [nil, ""]))
+                |> Enum.uniq()
+                |> Enum.sort()
+            }
           end)
           |> Enum.sort_by(& &1.id)
+
         %{account_id: account_id, name: name, slug: slug, tenants: tenants}
       end)
     end
@@ -749,20 +784,38 @@ defmodule Portal.Ops do
     def google_auth_provider_notices(account_ids) do
       from(a in Account,
         as: :accounts,
-        join: p in Portal.Google.AuthProvider, on: p.account_id == a.id,
-        join: i in ExternalIdentity, on: i.account_id == a.id,
-        join: u in Actor, on: u.account_id == a.id and u.id == i.actor_id,
+        join: p in Portal.Google.AuthProvider,
+        on: p.account_id == a.id,
+        join: i in ExternalIdentity,
+        on: i.account_id == a.id,
+        join: u in Actor,
+        on: u.account_id == a.id and u.id == i.actor_id,
         where: a.is_disabled == false and is_nil(a.scheduled_deletion_at),
-        where: p.is_disabled == false and is_nil(p.workspace_domains) and p.is_legacy_unrestricted == true,
+        where:
+          p.is_disabled == false and is_nil(p.workspace_domains) and
+            p.is_legacy_unrestricted == true,
         where: u.is_disabled == false and u.type in [:account_admin_user, :account_user],
         where: i.issuer in ^@google_issuers and not is_nil(i.email),
         where: fragment("position('@' in ?::text) > 1", i.email),
         where: fragment("split_part(btrim(?::text), '@', 2) <> ''", i.email),
         group_by: [a.id, a.name, a.slug],
-        having: filter(count(i.id), fragment("lower(split_part(btrim(?::text), '@', 2))", i.email) not in ^@consumer_domains) > 0,
-        select: %{account_id: a.id, name: a.name, slug: a.slug,
-          domains: fragment("array_agg(DISTINCT lower(split_part(btrim(?::text), '@', 2)))", i.email),
-          consumer_identity_count: filter(count(i.id), fragment("lower(split_part(btrim(?::text), '@', 2))", i.email) in ^@consumer_domains)}
+        having:
+          filter(
+            count(i.id),
+            fragment("lower(split_part(btrim(?::text), '@', 2))", i.email) not in ^@consumer_domains
+          ) > 0,
+        select: %{
+          account_id: a.id,
+          name: a.name,
+          slug: a.slug,
+          domains:
+            fragment("array_agg(DISTINCT lower(split_part(btrim(?::text), '@', 2)))", i.email),
+          consumer_identity_count:
+            filter(
+              count(i.id),
+              fragment("lower(split_part(btrim(?::text), '@', 2))", i.email) in ^@consumer_domains
+            )
+        }
       )
       |> filter_notice_accounts(account_ids)
       |> Safe.unscoped()
@@ -831,7 +884,10 @@ defmodule Portal.Ops do
     end
 
     def list_account_slugs do
-      from(s in Portal.AccountSlug, select: %{slug: s.slug, account_id: s.account_id}, order_by: s.slug)
+      from(s in Portal.AccountSlug,
+        select: %{slug: s.slug, account_id: s.account_id},
+        order_by: s.slug
+      )
       |> Safe.unscoped()
       |> Safe.all()
     end
@@ -895,19 +951,6 @@ defmodule Portal.Ops do
 
     defp maybe_filter_account_ids(query, account_ids) when is_list(account_ids) do
       where(query, [a], a.account_id in ^account_ids)
-    end
-
-    defp maybe_insert_delete_subscription_job(%Account{} = account) do
-      customer_id =
-        get_in(account, [Access.key(:metadata), Access.key(:stripe), Access.key(:customer_id)])
-
-      if customer_id do
-        %{"customer_id" => customer_id}
-        |> DeleteSubscription.new()
-        |> Oban.insert()
-      else
-        {:ok, nil}
-      end
     end
   end
 end

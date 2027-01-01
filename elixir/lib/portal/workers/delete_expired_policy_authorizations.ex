@@ -35,25 +35,39 @@ defmodule Portal.Workers.DeleteExpiredPolicyAuthorizations do
 
   defmodule Database do
     import Ecto.Query
-    alias Portal.{Actor, DeviceToken, PolicyAuthorization, Safe}
+    alias Portal.{PolicyAuthorization, Safe}
 
     def delete_expired_policy_authorizations do
       from(pa in PolicyAuthorization, as: :policy_authorizations)
       |> where([policy_authorizations: pa], pa.expires_at <= ^DateTime.utc_now())
-      |> Safe.unscoped()
-      |> Safe.delete_all()
+      |> Portal.Repo.Batch.delete_all()
     end
 
+    # Runs every minute and disabled actors keep their client tokens, so it starts from the
+    # disabled actors and looks up each one's tokens, keeping the work proportional to them.
+    # OFFSET 0 stops the planner from flattening the lateral lookup into a hash join over
+    # every token.
     def delete_disabled_actor_policy_authorizations do
-      from(pa in PolicyAuthorization,
-        join: t in DeviceToken,
-        on: t.account_id == pa.account_id and t.id == pa.token_id,
-        join: a in Actor,
-        on: a.account_id == t.account_id and a.id == t.actor_id,
-        where: a.is_disabled
-      )
-      |> Safe.unscoped()
-      |> Safe.delete_all()
+      {:ok, %Postgrex.Result{num_rows: count}} =
+        Safe.unscoped()
+        |> Safe.query(
+          """
+          DELETE FROM policy_authorizations AS pa
+          USING actors AS a,
+            LATERAL (
+              SELECT t.id
+              FROM device_tokens AS t
+              WHERE t.account_id = a.account_id AND t.actor_id = a.id
+              OFFSET 0
+            ) AS t
+          WHERE a.is_disabled
+            AND pa.account_id = a.account_id
+            AND pa.token_id = t.id
+          """,
+          []
+        )
+
+      {count, nil}
     end
   end
 end

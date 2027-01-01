@@ -90,7 +90,8 @@ defmodule PortalWeb.SignUpReviewTest do
       assert Enum.all?(jobs, &(&1.args["email"] == email))
       refute Enum.any?(jobs, &(&1.args["review"] =~ email))
 
-      assert {:ok, %{mail_servers: [{"mx.known-mail.test", :allow}, {"mx.unknown.test", :unknown}]}} =
+      assert {:ok,
+              %{mail_servers: [{"mx.known-mail.test", :allow}, {"mx.unknown.test", :unknown}]}} =
                SignUpReview.decrypt_review(hd(jobs).args["review"])
     end
 
@@ -124,7 +125,9 @@ defmodule PortalWeb.SignUpReviewTest do
       assert email =~ "@review.test"
 
       assert %{args: %{"review" => review}} = job_for("alice@firezone.dev")
-      assert {:ok, %{mail_servers: [{"review.test", :unknown}]}} = SignUpReview.decrypt_review(review)
+
+      assert {:ok, %{mail_servers: [{"review.test", :unknown}]}} =
+               SignUpReview.decrypt_review(review)
     end
 
     # The sign-up pages only accept valid addresses, so these call the check directly.
@@ -197,7 +200,10 @@ defmodule PortalWeb.SignUpReviewTest do
         assert sent.to == [{"", "alice@firezone.dev"}]
         assert sent.reply_to == {"Review User", email}
         assert sent.subject == "Approve sign-up: Review Corp"
-        assert sent.text_body =~ "Mail servers:\n  mx.known-mail.test (allowed)\n  mx.unknown.test (unknown)"
+
+        assert sent.text_body =~
+                 "Mail servers:\n  mx.known-mail.test (allowed)\n  mx.unknown.test (unknown)"
+
         assert sent.text_body =~ "http://localhost:13102/sign_up_review?token="
         true
       end)
@@ -205,7 +211,10 @@ defmodule PortalWeb.SignUpReviewTest do
 
     test "sends nothing to a removed approver", %{conn: conn} do
       hold_sign_up(conn)
-      Portal.Config.put_env_override(:portal, SignUpReviewRequest, approvers: ["bob@firezone.dev"])
+
+      Portal.Config.put_env_override(:portal, SignUpReviewRequest,
+        approvers: ["bob@firezone.dev"]
+      )
 
       assert :ok = perform_job(SignUpReviewRequest, job_for("alice@firezone.dev").args)
       refute_email_sent()
@@ -253,7 +262,12 @@ defmodule PortalWeb.SignUpReviewTest do
   defp stub_mx(hosts) do
     records =
       Enum.map(hosts, fn host ->
-        :inet_dns.make_rr(domain: ~c"example.test", type: :mx, class: :in, data: {10, String.to_charlist(host)})
+        :inet_dns.make_rr(
+          domain: ~c"example.test",
+          type: :mx,
+          class: :in,
+          data: {10, String.to_charlist(host)}
+        )
       end)
 
     stub_resolve(fn _domain -> {:ok, :inet_dns.make_msg(anlist: records)} end)

@@ -50,13 +50,20 @@ defmodule Portal.Repo.Migrations.CreateLogPartitionMirrors do
       END $$
       """)
 
-      ddl("CREATE INDEX IF NOT EXISTS #{mirror}_account_id_log_id_index ON #{mirror} (account_id, log_id)")
-      ddl("CREATE INDEX IF NOT EXISTS #{mirror}_account_id_seq_index ON #{mirror} (account_id, seq)")
+      ddl(
+        "CREATE INDEX IF NOT EXISTS #{mirror}_account_id_log_id_index ON #{mirror} (account_id, log_id)"
+      )
+
+      ddl(
+        "CREATE INDEX IF NOT EXISTS #{mirror}_account_id_seq_index ON #{mirror} (account_id, seq)"
+      )
 
       if source == "change_logs" do
         # A replay carries the same WAL commit timestamp and LSN, even when
         # the restarted consumer assigns a different public log_id.
-        ddl("CREATE UNIQUE INDEX IF NOT EXISTS #{mirror}_timestamp_lsn_index ON #{mirror} (timestamp, lsn)")
+        ddl(
+          "CREATE UNIQUE INDEX IF NOT EXISTS #{mirror}_timestamp_lsn_index ON #{mirror} (timestamp, lsn)"
+        )
       end
 
       # Individual transactions keep accounts FK locks and parent DDL locks
@@ -142,10 +149,11 @@ defmodule Portal.Repo.Migrations.CreateLogPartitionMirrors do
 
   defp ddl(sql) do
     execute(fn ->
-      {:ok, _} = repo().transaction(fn ->
-        repo().query!("SET LOCAL lock_timeout = '1s'")
-        repo().query!(sql, [], timeout: 60_000)
-      end)
+      {:ok, _} =
+        repo().transaction(fn ->
+          repo().query!("SET LOCAL lock_timeout = '1s'")
+          repo().query!(sql, [], timeout: 60_000)
+        end)
     end)
   end
 end

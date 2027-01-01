@@ -107,7 +107,7 @@ defmodule PortalWeb.SignUp do
         real_ip: PortalWeb.Authentication.real_ip(socket)
       )
 
-    {:ok, socket, temporary_assigns: [form: %Phoenix.HTML.Form{}]}
+    {:ok, Turnstile.await_token(socket), temporary_assigns: [form: %Phoenix.HTML.Form{}]}
   end
 
   def handle_params(_params, _uri, %{assigns: %{live_action: :pending}} = socket) do
@@ -251,6 +251,7 @@ defmodule PortalWeb.SignUp do
       :if={@step == :choose}
       form={@form}
       turnstile_error={@turnstile_error}
+      turnstile_ready?={@turnstile_ready?}
       query_params={@query_params}
       website_attribution={@website_attribution}
     />
@@ -278,6 +279,7 @@ defmodule PortalWeb.SignUp do
 
   attr :form, :any, required: true
   attr :turnstile_error, :string, default: nil
+  attr :turnstile_ready?, :boolean, required: true
   attr :query_params, :map, required: true
   attr :website_attribution, :map, default: nil
 
@@ -287,12 +289,10 @@ defmodule PortalWeb.SignUp do
 
     <.region_picker query_params={@query_params} website_attribution={@website_attribution} />
 
-    <Turnstile.widget id="sign-up-turnstile-widget" />
-
     <div id="sign-up-options" role="group" aria-label="Sign up options" class="flex flex-col gap-2">
       <.form for={%{}} id="google-sign-up" action={~p"/sign_up/google"} method="post">
         <Turnstile.token_input id="google-turnstile-token" />
-        <button type="submit" class={option_button_style()}>
+        <button type="submit" disabled={not @turnstile_ready?} class={option_button_style()}>
           <Core.provider_icon provider="google" size="md" />
           <span class="flex-1 text-left">Continue with <strong>Google</strong></span>
           <.option_arrow />
@@ -301,7 +301,7 @@ defmodule PortalWeb.SignUp do
 
       <.form for={%{}} id="github-sign-up" action={~p"/sign_up/github"} method="post">
         <Turnstile.token_input id="github-turnstile-token" />
-        <button type="submit" class={option_button_style()}>
+        <button type="submit" disabled={not @turnstile_ready?} class={option_button_style()}>
           <Core.provider_icon provider="github" size="md" />
           <span class="flex-1 text-left">Continue with <strong>GitHub</strong></span>
           <.option_arrow />
@@ -311,6 +311,7 @@ defmodule PortalWeb.SignUp do
       <button
         id="email-sign-up-toggle"
         type="button"
+        disabled={not @turnstile_ready?}
         aria-controls="email-link-form"
         aria-expanded={to_string(email_form_open?(@form, @turnstile_error))}
         phx-click={
@@ -347,8 +348,9 @@ defmodule PortalWeb.SignUp do
           </div>
           <button
             type="submit"
+            disabled={not @turnstile_ready?}
             phx-disable-with="Sending..."
-            class="shrink-0 px-4 py-2 rounded border border-transparent text-sm font-semibold bg-brand text-white hover:bg-brand-dark transition-colors"
+            class="shrink-0 px-4 py-2 rounded border border-transparent text-sm font-semibold bg-brand text-white hover:bg-brand-dark transition-colors disabled:opacity-60 disabled:pointer-events-none"
           >
             Continue
           </button>
@@ -373,6 +375,8 @@ defmodule PortalWeb.SignUp do
       </p>
     </.form>
 
+    <Turnstile.widget id="sign-up-turnstile-widget" />
+
     <.terms_notice />
 
     <div id="sign-in-link" class="mt-1 text-center">
@@ -389,7 +393,10 @@ defmodule PortalWeb.SignUp do
 
   defp details_form(assigns) do
     ~H"""
-    <.step_header title="Almost there" subtitle="Tell us about your organization to finish signing up." />
+    <.step_header
+      title="Almost there"
+      subtitle="Tell us about your organization to finish signing up."
+    />
 
     <.selected_region />
 
@@ -647,10 +654,15 @@ defmodule PortalWeb.SignUp do
     ~H"""
     <.step_header
       title="You already have an account"
-      subtitle={"#{owner_prefix(@provider)} is the owner of the organizations below. Sign in to continue."} />
+      subtitle={"#{owner_prefix(@provider)} is the owner of the organizations below. Sign in to continue."}
+    />
 
     <div class="flex flex-col gap-2">
-      <Navigation.link :for={account <- @accounts} href={~p"/#{account}/sign_in"} class={method_button_style()}>
+      <Navigation.link
+        :for={account <- @accounts}
+        href={~p"/#{account}/sign_in"}
+        class={method_button_style()}
+      >
         <span class="flex-1 text-left truncate">{account.name}</span>
         <Core.icon name="ri-arrow-right-s-line" class={method_button_arrow_style()} />
       </Navigation.link>
@@ -779,6 +791,7 @@ defmodule PortalWeb.SignUp do
 
   attr :title, :string, required: true
   attr :subtitle, :string, required: true
+
   defp step_header(assigns) do
     ~H"""
     <div class="text-center mb-6">
@@ -792,9 +805,7 @@ defmodule PortalWeb.SignUp do
     ~H"""
     <div class="mt-2 pt-2 text-center">
       <p id="terms-notice" class="text-sm text-subtle mt-1.5">
-        By signing up you agree to our <Navigation.link
-          href="https://www.firezone.dev/terms"
-        >Terms of Use</Navigation.link>.
+        By signing up you agree to our <Navigation.link href="https://www.firezone.dev/terms">Terms of Use</Navigation.link>.
       </p>
     </div>
     """
@@ -824,7 +835,7 @@ defmodule PortalWeb.SignUp do
 
   # Matches the provider buttons on the account sign-in page.
   defp option_button_style do
-    "w-full flex items-center gap-3 px-4 py-3 rounded border-2 border-border bg-surface hover:border-brand hover:shadow-sm aria-expanded:border-brand aria-expanded:bg-brand-muted transition-all duration-150 group text-sm font-medium text-heading"
+    "w-full flex items-center gap-3 px-4 py-3 rounded border-2 border-border bg-surface hover:border-brand hover:shadow-sm aria-expanded:border-brand aria-expanded:bg-brand-muted transition-all duration-150 group text-sm font-medium text-heading disabled:opacity-60 disabled:pointer-events-none"
   end
 
   defp option_arrow(assigns) do
@@ -903,7 +914,8 @@ defmodule PortalWeb.SignUp do
     ~H"""
     <.step_header
       title="Thanks for signing up"
-      subtitle="Your account is being created. We are checking a few things first." />
+      subtitle="Your account is being created. We are checking a few things first."
+    />
 
     <div class="rounded border border-border bg-raised p-4 mb-6">
       <p class="text-sm text-body leading-relaxed">
@@ -918,7 +930,8 @@ defmodule PortalWeb.SignUp do
     ~H"""
     <.step_header
       title="Open this link in the same browser"
-      subtitle="For your security, sign-up links only work in the browser that requested them." />
+      subtitle="For your security, sign-up links only work in the browser that requested them."
+    />
 
     <div class="rounded border border-border bg-raised p-4 mb-6">
       <p class="text-xs font-semibold text-body uppercase tracking-widest mb-3">
@@ -1020,6 +1033,10 @@ defmodule PortalWeb.SignUp do
   end
 
   # ── Event handlers ────────────────────────────────────────────────────────────
+
+  def handle_event("turnstile_ready", params, socket) do
+    {:noreply, Turnstile.put_ready(socket, params)}
+  end
 
   def handle_event("validate_email", %{"email_form" => attrs}, socket) do
     changeset = attrs |> PortalWeb.EmailForm.changeset() |> Map.put(:action, :validate)
@@ -1137,11 +1154,17 @@ defmodule PortalWeb.SignUp do
   defp submit_email(socket, changeset, token) do
     case Portal.Turnstile.verify(token, socket.assigns.real_ip) do
       :ok ->
-        socket |> assign(turnstile_error: nil) |> send_sign_up_email(changeset) |> reset_turnstile()
+        socket
+        |> assign(turnstile_error: nil)
+        |> send_sign_up_email(changeset)
+        |> reset_turnstile()
 
       {:error, reason} ->
         socket
-        |> assign(form: to_form(changeset, as: :email_form), turnstile_error: Turnstile.error_message(reason))
+        |> assign(
+          form: to_form(changeset, as: :email_form),
+          turnstile_error: Turnstile.error_message(reason)
+        )
         |> reset_turnstile()
     end
   end
@@ -1175,7 +1198,13 @@ defmodule PortalWeb.SignUp do
         assign(socket, form: to_form(changeset, as: :email_form))
 
       {:error, _reason} ->
-        changeset = add_error(changeset, :email, "We were unable to send you an email. Please try again later.")
+        changeset =
+          add_error(
+            changeset,
+            :email,
+            "We were unable to send you an email. Please try again later."
+          )
+
         assign(socket, form: to_form(changeset, as: :email_form))
     end
   end
@@ -1193,7 +1222,9 @@ defmodule PortalWeb.SignUp do
 
   defp honeypot_filled?(attrs), do: String.trim(Map.get(attrs, "phone") || "") != ""
 
-  defp reset_turnstile(%{assigns: %{step: :email_sent}} = socket), do: socket
+  defp reset_turnstile(%{assigns: %{step: :email_sent}} = socket),
+    do: Turnstile.await_token(socket)
+
   defp reset_turnstile(socket), do: Turnstile.reset(socket)
 
   defp survey_attrs(%Portal.SignUpSurvey{} = survey), do: Map.from_struct(survey)
@@ -1259,6 +1290,8 @@ defmodule PortalWeb.SignUp do
     |> put_change(:key, Portal.Account.new_key())
     |> put_default_config()
     |> cast_embed(:metadata)
+    |> cast_embed(:limits)
+    |> cast_embed(:features)
     |> validate_required([:name, :legal_name, :slug, :key])
     |> Portal.Account.changeset()
   end
@@ -1325,7 +1358,7 @@ defmodule PortalWeb.SignUp do
            registration.account.name,
            registration.email
          ) do
-      {:ok, stripe_info} ->
+      {:ok, billing_attrs} ->
         changeset_fns = %{
           account: &create_account_changeset/1,
           everyone_group: &create_everyone_group_changeset/1,
@@ -1341,7 +1374,7 @@ defmodule PortalWeb.SignUp do
         Database.register_account(
           registration,
           account_id,
-          stripe_info,
+          billing_attrs,
           changeset_fns,
           user_agent,
           real_ip
@@ -1585,6 +1618,7 @@ defmodule PortalWeb.SignUp do
     |> validate_required([:group_id, :resource_id])
     |> Portal.Policy.changeset()
   end
+
   @doc """
   Creates the account for an email verified by a sign-up link, once the email's mail
   servers pass `PortalWeb.SignUpReview`. Returns `:pending_review` when the sign-up is held
@@ -1601,7 +1635,8 @@ defmodule PortalWeb.SignUp do
   def complete_verified_email_sign_up(%{provider: "email"} = identity, attrs, user_agent, real_ip) do
     case identity_registration_changeset(identity, attrs) do
       %{valid?: true} = changeset ->
-        registration_claims = review_registration(identity, Ecto.Changeset.apply_changes(changeset))
+        registration_claims =
+          review_registration(identity, Ecto.Changeset.apply_changes(changeset))
 
         with :ok <- PortalWeb.SignUpReview.check(registration_claims, user_agent, real_ip) do
           complete_email_sign_up(registration_claims, user_agent, real_ip)
@@ -1622,7 +1657,10 @@ defmodule PortalWeb.SignUp do
   the ops dashboard.
   """
   @spec review_registration(map(), Registration.t()) :: map()
-  def review_registration(%{provider: "email", email: email} = identity, %Registration{} = registration) do
+  def review_registration(
+        %{provider: "email", email: email} = identity,
+        %Registration{} = registration
+      ) do
     %{
       email: email,
       company_name: registration.account.name,
@@ -1645,8 +1683,7 @@ defmodule PortalWeb.SignUp do
       ExternalIdentity,
       GitHub,
       Google,
-      Safe,
-      X509
+      Safe
     }
 
     @spec find_accounts_by_owner_email(String.t()) :: [Portal.Account.t()]
@@ -1706,28 +1743,27 @@ defmodule PortalWeb.SignUp do
 
     # OTP 28 dialyzer is stricter about opaque types (MapSet) inside Ecto.Multi
     @dialyzer {:no_opaque, [register_account: 6, create_provider: 4]}
-    @spec register_account(any(), String.t(), any(), map(), any(), any()) ::
+    @spec register_account(any(), String.t(), map(), map(), any(), any()) ::
             {:ok, map()} | {:error, atom(), any(), map()}
     def register_account(
           registration,
           account_id,
-          stripe_info,
+          billing_attrs,
           changeset_fns,
           user_agent,
           real_ip
         ) do
-      stripe_metadata = stripe_info || %{billing_email: registration.email}
+      {metadata, billing_attrs} = Map.pop(billing_attrs, :metadata, %{})
 
       Ecto.Multi.new()
       |> Ecto.Multi.run(:account, fn _repo, _changes ->
-        attrs = %{
-          id: account_id,
-          name: registration.account.name,
-          metadata: %{
-            stripe: stripe_metadata,
-            marketing_attribution: registration[:marketing_attribution]
-          }
-        }
+        attrs =
+          Map.merge(billing_attrs, %{
+            id: account_id,
+            name: registration.account.name,
+            metadata:
+              Map.put(metadata, :marketing_attribution, registration[:marketing_attribution])
+          })
 
         insert_account_with_key_retry(attrs, changeset_fns.account)
       end)
@@ -1737,9 +1773,6 @@ defmodule PortalWeb.SignUp do
       end)
       |> Ecto.Multi.run(:provider, fn _repo, %{account: account} ->
         create_email_provider(account)
-      end)
-      |> Ecto.Multi.run(:x509_provider, fn _repo, %{account: account} ->
-        create_x509_provider(account)
       end)
       |> Ecto.Multi.run(:idp_provider, fn _repo, %{account: account} ->
         create_idp_provider(account, registration[:identity])
@@ -1802,16 +1835,6 @@ defmodule PortalWeb.SignUp do
             {:ok, Portal.EmailOTP.AuthProvider.t()} | {:error, Ecto.Changeset.t()}
     def create_email_provider(account) do
       create_provider(account, :email_otp, EmailOTP.AuthProvider, %{name: "Email (OTP)"})
-    end
-
-    @spec create_x509_provider(Portal.Account.t()) ::
-            {:ok, Portal.X509.AuthProvider.t()} | {:error, Ecto.Changeset.t()}
-    def create_x509_provider(account) do
-      create_provider(account, :x509, X509.AuthProvider, %{
-        name: "X.509",
-        context: :clients_only,
-        is_disabled: true
-      })
     end
 
     # The provider the admin signed up with becomes the default, so Firezone

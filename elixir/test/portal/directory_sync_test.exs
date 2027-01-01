@@ -39,7 +39,13 @@ defmodule Portal.DirectorySyncTest do
     end
 
     test "ignores a row older than its worker's timeout", %{directory: directory} do
-      dead_at = DateTime.add(DateTime.utc_now(), -(DirectorySync.webhook_timeout() + 360_000), :millisecond)
+      dead_at =
+        DateTime.add(
+          DateTime.utc_now(),
+          -(DirectorySync.webhook_timeout() + 360_000),
+          :millisecond
+        )
+
       executing_job(webhook_changeset(directory), attempted_at: dead_at)
       mine = Oban.insert!(sync_changeset(directory))
 
@@ -47,7 +53,13 @@ defmodule Portal.DirectorySyncTest do
     end
 
     test "still blocks on a full sync older than the webhook timeout", %{directory: directory} do
-      attempted_at = DateTime.add(DateTime.utc_now(), -(DirectorySync.webhook_timeout() + 360_000), :millisecond)
+      attempted_at =
+        DateTime.add(
+          DateTime.utc_now(),
+          -(DirectorySync.webhook_timeout() + 360_000),
+          :millisecond
+        )
+
       executing_job(sync_changeset(directory), attempted_at: attempted_at)
       mine = Oban.insert!(webhook_changeset(directory))
 
@@ -69,7 +81,10 @@ defmodule Portal.DirectorySyncTest do
     end
 
     test "keeps blocking on a job whose node left the cluster", %{directory: directory} do
-      executing_job(sync_changeset(directory), attempted_by: ["portal@gone", Ecto.UUID.generate()])
+      executing_job(sync_changeset(directory),
+        attempted_by: ["portal@gone", Ecto.UUID.generate()]
+      )
+
       mine = Oban.insert!(webhook_changeset(directory))
 
       assert DirectorySync.running_elsewhere?(:entra, directory.id, mine)
@@ -132,11 +147,22 @@ defmodule Portal.DirectorySyncTest do
   describe "upsert_identities/6" do
     test "updates the name and email of an actor the directory created when its identity changes",
          %{account: account, directory: directory} do
-      upsert(account, directory, [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}], -60)
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}],
+        -60
+      )
+
       actor = Repo.get_by!(Actor, account_id: account.id, email: "old@example.com")
       assert actor.created_by_directory_id == directory.id
 
-      upsert(account, directory, [%{idp_id: "user-1", email: "new@example.com", name: "New Name"}], 0)
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "new@example.com", name: "New Name"}],
+        0
+      )
 
       actor = Repo.get_by!(Actor, id: actor.id)
       assert actor.name == "New Name"
@@ -145,7 +171,13 @@ defmodule Portal.DirectorySyncTest do
 
     test "repairs an actor that fell behind its identity",
          %{account: account, directory: directory} do
-      upsert(account, directory, [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}], -120)
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}],
+        -120
+      )
+
       actor = Repo.get_by!(Actor, account_id: account.id, email: "old@example.com")
 
       Repo.update_all(
@@ -153,7 +185,12 @@ defmodule Portal.DirectorySyncTest do
         set: [email: "new@example.com", name: "New Name"]
       )
 
-      upsert(account, directory, [%{idp_id: "user-1", email: "new@example.com", name: "New Name"}], 0)
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "new@example.com", name: "New Name"}],
+        0
+      )
 
       actor = Repo.get_by!(Actor, id: actor.id)
       assert actor.name == "New Name"
@@ -162,11 +199,28 @@ defmodule Portal.DirectorySyncTest do
 
     test "never moves an actor back to what an older sync saw",
          %{account: account, directory: directory} do
-      upsert(account, directory, [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}], -120)
-      actor = Repo.get_by!(Actor, account_id: account.id, email: "old@example.com")
-      upsert(account, directory, [%{idp_id: "user-1", email: "new@example.com", name: "New Name"}], 0)
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}],
+        -120
+      )
 
-      upsert(account, directory, [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}], -60)
+      actor = Repo.get_by!(Actor, account_id: account.id, email: "old@example.com")
+
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "new@example.com", name: "New Name"}],
+        0
+      )
+
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}],
+        -60
+      )
 
       actor = Repo.get_by!(Actor, id: actor.id)
       assert actor.name == "New Name"
@@ -182,10 +236,21 @@ defmodule Portal.DirectorySyncTest do
           email: "admin@example.com"
         )
 
-      upsert(account, directory, [%{idp_id: "user-1", email: "admin@example.com", name: "IdP Name"}], -60)
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "admin@example.com", name: "IdP Name"}],
+        -60
+      )
+
       assert Repo.get_by!(ExternalIdentity, idp_id: "user-1").actor_id == actor.id
 
-      upsert(account, directory, [%{idp_id: "user-1", email: "renamed@example.com", name: "Renamed"}], 0)
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "renamed@example.com", name: "Renamed"}],
+        0
+      )
 
       actor = Repo.get_by!(Actor, id: actor.id)
       assert actor.name == "Admin Name"
@@ -195,10 +260,22 @@ defmodule Portal.DirectorySyncTest do
     test "keeps the actor's email when another actor already has the new one",
          %{account: account, directory: directory} do
       Portal.ActorFixtures.actor_fixture(account: account, email: "taken@example.com")
-      upsert(account, directory, [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}], -60)
+
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "old@example.com", name: "Old Name"}],
+        -60
+      )
+
       actor = Repo.get_by!(Actor, account_id: account.id, email: "old@example.com")
 
-      upsert(account, directory, [%{idp_id: "user-1", email: "taken@example.com", name: "New Name"}], 0)
+      upsert(
+        account,
+        directory,
+        [%{idp_id: "user-1", email: "taken@example.com", name: "New Name"}],
+        0
+      )
 
       actor = Repo.get_by!(Actor, id: actor.id)
       assert actor.name == "New Name"
@@ -355,7 +432,12 @@ defmodule Portal.DirectorySyncTest do
       second = promote(actor_for("user-2"))
 
       {:ok, %{kept_admin_ids: kept_admin_ids}} =
-        upsert(account, directory, [user("user-1", disabled: true), user("user-2", disabled: true)], 0)
+        upsert(
+          account,
+          directory,
+          [user("user-1", disabled: true), user("user-2", disabled: true)],
+          0
+        )
 
       assert Enum.sort(kept_admin_ids) == Enum.sort([first.id, second.id])
       refute Repo.get_by!(Actor, id: first.id).is_disabled
@@ -368,7 +450,8 @@ defmodule Portal.DirectorySyncTest do
       upsert(account, directory, [user("user-1")], -60)
       actor = promote(actor_for("user-1"))
 
-      assert {:ok, %{kept_admin_ids: []}} = upsert(account, directory, [user("user-1", disabled: true)], 0)
+      assert {:ok, %{kept_admin_ids: []}} =
+               upsert(account, directory, [user("user-1", disabled: true)], 0)
 
       assert Repo.get_by!(Actor, id: actor.id).is_disabled
     end
@@ -484,7 +567,9 @@ defmodule Portal.DirectorySyncTest do
       assert actor.is_disabled
       assert actor.disabled_by_directory_id == nil
 
-      {:ok, actor} = actor |> Ecto.Changeset.change(is_disabled: false) |> Actor.changeset() |> Repo.update()
+      {:ok, actor} =
+        actor |> Ecto.Changeset.change(is_disabled: false) |> Actor.changeset() |> Repo.update()
+
       refute actor.is_disabled
     end
   end
@@ -495,10 +580,16 @@ defmodule Portal.DirectorySyncTest do
       Portal.ActorFixtures.actor_fixture(account: account, email: "user-2@example.com")
       upsert(account, directory, [user("user-1"), user("user-2"), user("user-3")], 0)
 
-      assert DirectorySync.owned_idp_ids(account.id, @issuer, directory.id, ["user-1", "user-2", "unknown"]) ==
+      assert DirectorySync.owned_idp_ids(account.id, @issuer, directory.id, [
+               "user-1",
+               "user-2",
+               "unknown"
+             ]) ==
                MapSet.new(["user-1"])
 
-      assert DirectorySync.owned_idp_ids(account.id, "https://other.example.com", directory.id, ["user-1"]) ==
+      assert DirectorySync.owned_idp_ids(account.id, "https://other.example.com", directory.id, [
+               "user-1"
+             ]) ==
                MapSet.new()
 
       assert DirectorySync.owned_idp_ids(account.id, @issuer, directory.id, []) == MapSet.new()

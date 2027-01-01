@@ -118,7 +118,11 @@ defmodule PortalAPI.MCP.ToolsTest do
   end
 
   test "does not expose deprecated API operations", %{tools: tools} do
-    refute Enum.any?(tools, &(&1.path_template == "/sites/{site_id}/gateway_tokens" and &1.method == :post))
+    refute Enum.any?(
+             tools,
+             &(&1.path_template == "/sites/{site_id}/gateway_tokens" and &1.method == :post)
+           )
+
     refute Enum.any?(tools, &(&1.path_template == "/resources/{resource_id}/pool_members"))
   end
 
@@ -229,7 +233,9 @@ defmodule PortalAPI.MCP.ToolsTest do
   } do
     tool = fetch(tools, "create_site_gateway")
 
-    assert %Tool{method: :post, path_template: "/sites/{site_id}/gateways", entity: :gateways} = tool
+    assert %Tool{method: :post, path_template: "/sites/{site_id}/gateways", entity: :gateways} =
+             tool
+
     assert tool.description =~ "returns a live credential"
     assert tool.input_schema["properties"]["issue_token"]["type"] == "boolean"
   end

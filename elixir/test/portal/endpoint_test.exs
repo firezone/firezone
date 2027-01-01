@@ -58,6 +58,60 @@ defmodule Portal.EndpointTest do
     end
   end
 
+  describe "while the host drains this node" do
+    setup do
+      draining_file_path =
+        Path.join(System.tmp_dir!(), "firezone-draining-#{System.unique_integer([:positive])}")
+
+      Portal.Config.put_env_override(:portal, Portal.Health,
+        draining_file_path: draining_file_path
+      )
+
+      on_exit(fn -> File.rm(draining_file_path) end)
+
+      {:ok, draining_file_path: draining_file_path}
+    end
+
+    test "keeps HTTP/1.1 connections open before draining starts" do
+      conn = Endpoint.call(conn(:get, "http://unknown.firezone.test/"), [])
+
+      assert get_resp_header(conn, "connection") == []
+    end
+
+    test "closes HTTP/1.1 connections after the response", %{draining_file_path: path} do
+      File.write!(path, "")
+
+      conn = Endpoint.call(conn(:get, "http://unknown.firezone.test/"), [])
+
+      assert conn.status == 404
+      assert get_resp_header(conn, "connection") == ["close"]
+    end
+
+    test "does not set the connection header on HTTP/2", %{draining_file_path: path} do
+      File.write!(path, "")
+
+      conn =
+        :get
+        |> conn("http://unknown.firezone.test/")
+        |> put_http_protocol(:"HTTP/2")
+        |> Endpoint.call([])
+
+      assert get_resp_header(conn, "connection") == []
+    end
+
+    test "keeps WebSocket upgrades open", %{draining_file_path: path} do
+      File.write!(path, "")
+
+      conn =
+        :get
+        |> conn("http://unknown.firezone.test/")
+        |> put_req_header("upgrade", "websocket")
+        |> Endpoint.call([])
+
+      assert get_resp_header(conn, "connection") == []
+    end
+  end
+
   describe "when a reverse proxy terminates TLS" do
     test "serves plain HTTP requests instead of redirecting" do
       conn = Endpoint.call(conn(:get, "http://api.firezone.test/client"), [])
@@ -154,6 +208,27 @@ defmodule Portal.EndpointTest do
     end
   end
 
+  describe "forward/2" do
+    test "returns 503 and closes HTTP/1.1 connections when the endpoint has stopped" do
+      conn = Endpoint.forward(conn(:get, "https://app.firezone.test/"), __MODULE__.Stopped)
+
+      assert conn.status == 503
+      assert conn.halted
+      assert get_resp_header(conn, "connection") == ["close"]
+    end
+
+    test "returns 503 on HTTP/2 without a connection header when the endpoint has stopped" do
+      conn =
+        :get
+        |> conn("https://app.firezone.test/")
+        |> put_http_protocol(:"HTTP/2")
+        |> Endpoint.forward(__MODULE__.Stopped)
+
+      assert conn.status == 503
+      assert get_resp_header(conn, "connection") == []
+    end
+  end
+
   test "dispatches the web hostname to the web endpoint" do
     conn = Endpoint.call(conn(:get, "https://app.firezone.test/not-found"), [])
 
@@ -167,7 +242,7 @@ defmodule Portal.EndpointTest do
     end
   end
 
-  test "only exposes WebSocket requests on the mutual-TLS hostname" do
+  test "only exposes WebSocket and certificate requests on the mutual-TLS hostname" do
     rejected = Endpoint.call(conn(:get, "https://mtls.firezone.test/not-found"), [])
     assert rejected.status == 404
     assert rejected.private.phoenix_endpoint == Endpoint
@@ -179,6 +254,11 @@ defmodule Portal.EndpointTest do
       |> Endpoint.call([])
 
     assert forwarded.private.phoenix_endpoint == PortalAPI.Endpoint
+
+    certificate_request =
+      Endpoint.call(conn(:post, "https://mtls.firezone.test/device/certificate"), [])
+
+    assert certificate_request.private.phoenix_endpoint == PortalAPI.Endpoint
   end
 
   test "distinguishes the mutual-TLS endpoint by hostname and port" do

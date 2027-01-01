@@ -5,16 +5,28 @@ defmodule PortalWeb.Session.RedirectorTest do
 
   describe "portal_signed_in/4" do
     test "persists an admin's marketing opt-out before clearing the session", %{conn: conn} do
-      account = Portal.AccountFixtures.account_fixture(metadata: %{
-        marketing_attribution: %{"marketing_allowed" => true, "captured_at" => System.os_time(:second)}
-      })
+      account =
+        Portal.AccountFixtures.account_fixture(
+          metadata: %{
+            marketing_attribution: %{
+              "marketing_allowed" => true,
+              "captured_at" => System.os_time(:second)
+            }
+          }
+        )
+
       actor = %Portal.Actor{id: Ecto.UUID.generate(), type: :account_admin_user}
       attribution = %{"marketing_allowed" => false, "captured_at" => System.os_time(:second)}
-      conn = conn
+
+      conn =
+        conn
         |> put_session("website_attribution", %{"marketing" => attribution})
         |> Redirector.portal_signed_in(account, %{}, actor)
+
       assert get_session(conn, "website_attribution") == nil
-      assert Portal.Repo.get!(Portal.Account, account.id).metadata.marketing_attribution == attribution
+
+      assert Portal.Repo.get!(Portal.Account, account.id).metadata.marketing_attribution ==
+               attribution
     end
 
     test "clears website attribution after a successful portal sign-in", %{conn: conn} do
@@ -75,7 +87,9 @@ defmodule PortalWeb.Session.RedirectorTest do
                "/#{account.slug}/sites"
     end
 
-    test "rejects external, protocol-relative, and malformed redirect targets", %{account: account} do
+    test "rejects external, protocol-relative, and malformed redirect targets", %{
+      account: account
+    } do
       assert Redirector.sanitize_redirect_to(account, "https://example.com/#{account.slug}/sites") ==
                "/#{account.slug}/sites"
 

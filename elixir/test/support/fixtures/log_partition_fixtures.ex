@@ -38,7 +38,10 @@ defmodule Portal.LogPartitionFixtures do
       Repo.query!("CREATE INDEX ON #{parent} (account_id, seq)")
 
       for date <-
-            Date.range(Date.add(Date.utc_today(), -retention_days), Date.add(Date.utc_today(), 14)) do
+            Date.range(
+              Date.add(Date.utc_today(), -retention_days),
+              Date.add(Date.utc_today(), 14)
+            ) do
         name = prefix <> "_" <> Calendar.strftime(date, "%Y%m%d")
         lower = Date.to_iso8601(date) <> " 00:00:00+00"
         upper = Date.to_iso8601(Date.add(date, 1)) <> " 00:00:00+00"

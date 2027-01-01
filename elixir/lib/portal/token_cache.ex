@@ -43,8 +43,11 @@ defmodule Portal.TokenCache do
 
       {:stale, token} ->
         case fetch_token(fetch_fun) do
-          {:ok, token, expires_at} -> {:reply, {:ok, token}, Map.put(state, cache_key, {token, expires_at})}
-          {:error, _reason} -> {:reply, {:ok, token}, state}
+          {:ok, token, expires_at} ->
+            {:reply, {:ok, token}, Map.put(state, cache_key, {token, expires_at})}
+
+          {:error, _reason} ->
+            {:reply, {:ok, token}, state}
         end
 
       :miss ->

@@ -16,21 +16,18 @@ defmodule Portal.Authentication do
   # (OIDC, Email/OTP, userpass). Carries an auth_provider_id. Used by both GUI
   # and headless client sign-ins.
   def create_interactive_client_token(attrs) do
-    changeset =
-      %Portal.DeviceToken{}
-      |> cast(attrs, ~w[secret_nonce account_id actor_id auth_provider_id expires_at]a)
-      |> validate_required([:account_id, :actor_id, :auth_provider_id, :expires_at])
-      |> validate_length(:secret_nonce, max: 128)
-      |> validate_format(:secret_nonce, ~r/^[^.]*$/, message: "cannot contain periods")
+    attrs
+    |> interactive_client_token_changeset()
+    |> insert_interactive_client_token()
+  end
 
-    nonce = get_change(changeset, :secret_nonce) || ""
-    {secret_fragment, secret_salt, secret_hash} = generate_token_secrets(nonce)
-
-    changeset
-    |> put_change(:secret_fragment, secret_fragment)
-    |> put_change(:secret_salt, secret_salt)
-    |> put_change(:secret_hash, secret_hash)
-    |> Database.insert_client_token()
+  # A GUI client must send a nonce (or its hash), so a token from a GUI
+  # sign-in never works with the fragment alone.
+  def create_gui_client_token(attrs) do
+    attrs
+    |> interactive_client_token_changeset()
+    |> validate_gui_client_nonce()
+    |> insert_interactive_client_token()
   end
 
   # Non-interactive client token - issued directly by an admin (no sign-in flow,
@@ -324,6 +321,12 @@ defmodule Portal.Authentication do
   def encode_fragment!(%Portal.RelayToken{} = token),
     do: encode_token(nil, token.id, token.secret_fragment, "relay")
 
+  # A separate salt marks tokens whose nonce was sent hashed, so the hashed
+  # value from the sign-in URL cannot be presented in place of the nonce.
+  def encode_fragment!(%Portal.DeviceToken{nonce_hash: nonce_hash} = token)
+      when is_binary(nonce_hash),
+      do: encode_token(token.account_id, token.id, token.secret_fragment, "device_hashed")
+
   def encode_fragment!(%Portal.DeviceToken{} = token),
     do: encode_token(token.account_id, token.id, token.secret_fragment, "device")
 
@@ -353,16 +356,14 @@ defmodule Portal.Authentication do
   their own, such as authorization codes and refresh tokens.
   """
   def decode_fragment(encoded_token, type) when is_binary(encoded_token) and is_binary(type) do
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt)
-
     # try_decode/3 returns whatever its `with` fell through on, which for a
     # string with no "." separator is a plain list rather than an error tuple.
-    case try_decode(encoded_token, key_base, salt <> type) do
-      {:ok, decoded} -> {:ok, decoded}
-      _other -> {:error, :invalid_token}
-    end
+    Enum.find_value(verification_keys(), {:error, :invalid_token}, fn {key_base, salt} ->
+      case try_decode(encoded_token, key_base, salt <> type) do
+        {:ok, decoded} -> {:ok, decoded}
+        _other -> nil
+      end
+    end)
   end
 
   @doc "Constant time check of a presented fragment against a stored hash."
@@ -376,11 +377,39 @@ defmodule Portal.Authentication do
     end
   end
 
+  # A sign-in token belongs to the one device that signed in.
+  defp interactive_client_token_changeset(attrs) do
+    %Portal.DeviceToken{enrollment_limit: 1}
+    |> cast(attrs, ~w[secret_nonce nonce_hash account_id actor_id auth_provider_id expires_at]a)
+    |> validate_required([:account_id, :actor_id, :auth_provider_id, :expires_at])
+    |> validate_length(:secret_nonce, max: 128)
+    |> validate_format(:secret_nonce, ~r/^[^.]*$/, message: "cannot contain periods")
+    |> validate_format(:nonce_hash, ~r/^[0-9a-f]{64}$/, message: "must be a hex SHA-256 digest")
+  end
+
+  defp validate_gui_client_nonce(changeset) do
+    case {get_change(changeset, :secret_nonce), get_change(changeset, :nonce_hash)} do
+      {nil, nil} -> add_error(changeset, :nonce_hash, "can't be blank")
+      {_nonce, nil} -> changeset
+      {nil, _nonce_hash} -> changeset
+      {_nonce, _nonce_hash} -> add_error(changeset, :nonce_hash, "cannot be sent with a nonce")
+    end
+  end
+
+  defp insert_interactive_client_token(changeset) do
+    nonce = get_change(changeset, :nonce_hash) || get_change(changeset, :secret_nonce) || ""
+    {secret_fragment, secret_salt, secret_hash} = generate_token_secrets(nonce)
+
+    changeset
+    |> put_change(:secret_fragment, secret_fragment)
+    |> put_change(:secret_salt, secret_salt)
+    |> put_change(:secret_hash, secret_hash)
+    |> Database.insert_client_token()
+  end
+
   defp encode_token(account_id, id, fragment, type) do
     body = {account_id, id, fragment}
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt)
+    [{key_base, salt} | _verification_only] = verification_keys()
     "." <> Plug.Crypto.sign(key_base, salt <> type, body)
   end
 
@@ -401,6 +430,34 @@ defmodule Portal.Authentication do
            ) do
       :ok = confirm_gateway_token_rotation(token)
       {:ok, token}
+    end
+  end
+
+  @doc """
+  Whether a socket token is a Gateway token, without verifying its secret. Gateway tokens
+  minted today share the `device` salt with client tokens, so for that salt the token's actor
+  decides.
+  """
+  def gateway_token?(encoded_token) when is_binary(encoded_token) do
+    case String.split(encoded_token, ".", parts: 2) do
+      [_nonce, signed] -> signed_gateway_token?(signed)
+      _other -> false
+    end
+  end
+
+  defp signed_gateway_token?(signed) do
+    case decode_infrastructure_token(signed, ["gateway", "gateway_group"]) do
+      {:ok, _decoded} ->
+        true
+
+      {:error, :invalid} ->
+        case decode_infrastructure_token(signed, ["device"]) do
+          {:ok, {account_id, id, _fragment}} when is_binary(account_id) and is_binary(id) ->
+            Database.legacy_gateway_token?(account_id, id)
+
+          _other ->
+            false
+        end
     end
   end
 
@@ -426,13 +483,9 @@ defmodule Portal.Authentication do
   defp confirm_gateway_token_rotation(_token), do: :ok
 
   defp verify_infrastructure_token(encoded_token, salts, fetch_fn) do
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    base_salt = Keyword.fetch!(config, :salt)
-
     with [nonce, signed] <- String.split(encoded_token, ".", parts: 2),
          {:ok, {account_id, id, fragment}} <-
-           decode_infrastructure_token(signed, key_base, base_salt, salts),
+           decode_infrastructure_token(signed, salts),
          {:ok, token} <- apply_fetch(fetch_fn, account_id, id),
          :ok <- verify_secret_hash(token, nonce, fragment) do
       {:ok, token}
@@ -446,8 +499,13 @@ defmodule Portal.Authentication do
   defp apply_fetch(fetch_fn, account_id, id) when is_function(fetch_fn, 2),
     do: fetch_fn.(account_id, id)
 
-  defp decode_infrastructure_token(signed, key_base, base_salt, salts) do
-    Enum.find_value(salts, {:error, :invalid}, fn salt ->
+  defp decode_infrastructure_token(signed, salts) do
+    candidates =
+      for {key_base, base_salt} <- verification_keys(),
+          salt <- salts,
+          do: {key_base, base_salt, salt}
+
+    Enum.find_value(candidates, {:error, :invalid}, fn {key_base, base_salt, salt} ->
       case Plug.Crypto.verify(key_base, base_salt <> salt, signed, max_age: :infinity) do
         {:ok, _} = result -> result
         {:error, _} -> nil
@@ -468,19 +526,25 @@ defmodule Portal.Authentication do
   end
 
   defp decode_token_with_context(encoded_token, %Context{} = context) do
-    config = fetch_config!()
-    key_base = Keyword.fetch!(config, :key_base)
-    base_salt = Keyword.fetch!(config, :salt)
+    candidates =
+      for {key_base, base_salt} <- verification_keys(),
+          salt <- context_salts(context.type),
+          do: {key_base, base_salt, salt}
 
-    context.type
-    |> context_salts()
-    |> Enum.find_value({:error, :invalid_token}, fn salt ->
+    Enum.find_value(candidates, {:error, :invalid_token}, fn {key_base, base_salt, salt} ->
       case try_decode(encoded_token, key_base, base_salt <> salt) do
-        {:ok, _} = result -> result
-        _ -> nil
+        {:ok, {nonce, account_id, id, fragment}} ->
+          {:ok, {hash_input_nonce(salt, nonce), account_id, id, fragment}}
+
+        _ ->
+          nil
       end
     end)
   end
+
+  defp hash_input_nonce("device_hashed", ""), do: nil
+  defp hash_input_nonce("device_hashed", nonce), do: Portal.Crypto.hash(:sha256, nonce)
+  defp hash_input_nonce(_salt, nonce), do: nonce
 
   defp try_decode(encoded_token, key_base, salt) do
     with [nonce, encoded_fragment] <- String.split(encoded_token, ".", parts: 2),
@@ -560,16 +624,18 @@ defmodule Portal.Authentication do
   def build_subject(%PortalSession{} = session, %Context{} = context) do
     credential = %Credential.PortalSession{
       id: session.id,
-      auth_provider_id: session.auth_provider_id
+      auth_provider_id: session.auth_provider_id,
+      authenticated_at: session.inserted_at
     }
 
     do_build_subject(session, context, credential)
   end
 
   defp do_build_subject(token_or_session, context, credential) do
-    account = Database.get_account_by_id!(token_or_session.account_id)
+    %{account_id: account_id, actor_id: actor_id} = token_or_session
+    account = Database.get_account_by_id!(account_id)
 
-    with {:ok, actor} <- Database.fetch_active_actor_by_id(token_or_session.actor_id) do
+    with {:ok, actor} <- Database.fetch_active_actor_by_id(account_id, actor_id) do
       {:ok,
        %Subject{
          actor: actor,
@@ -581,11 +647,15 @@ defmodule Portal.Authentication do
     end
   end
 
-  defp fetch_config! do
-    Portal.Config.fetch_env!(:portal, Portal.Tokens)
+  # Each key is a {key_base, salt} pair. New tokens are signed with the first;
+  # all of them verify tokens.
+  defp verification_keys do
+    :portal
+    |> Portal.Config.fetch_env!(Portal.Tokens)
+    |> Keyword.fetch!(:keys)
   end
 
-  defp context_salts(:client), do: ["device", "client"]
+  defp context_salts(:client), do: ["device", "device_hashed", "client"]
   defp context_salts(type), do: [to_string(type)]
 
   defmodule Database do
@@ -603,8 +673,12 @@ defmodule Portal.Authentication do
       |> Safe.one!()
     end
 
-    def fetch_active_actor_by_id(id) do
-      from(a in Actor, where: a.id == ^id, where: a.is_disabled == false)
+    def fetch_active_actor_by_id(account_id, id) do
+      from(a in Actor,
+        where: a.account_id == ^account_id,
+        where: a.id == ^id,
+        where: a.is_disabled == false
+      )
       |> Safe.unscoped()
       |> Safe.one()
       |> case do
@@ -752,8 +826,19 @@ defmodule Portal.Authentication do
       end
     end
 
+    def legacy_gateway_token?(account_id, id) do
+      from(t in Portal.DeviceToken,
+        join: actor in Actor,
+        on: actor.account_id == t.account_id and actor.id == t.actor_id,
+        where: t.account_id == ^account_id and t.id == ^id,
+        where: actor.type == :legacy_gateway
+      )
+      |> Safe.unscoped()
+      |> Safe.exists?()
+    end
+
     def delete_gateway_tokens(queryable, subject) do
-      queryable = where(queryable, [t], t.actor_id in subquery(legacy_gateway_actor_ids()))
+      queryable = join_token_actor(queryable, :legacy_gateway)
 
       scoped_or_unscoped =
         if subject, do: Safe.scoped(queryable, subject), else: Safe.unscoped(queryable)
@@ -765,7 +850,7 @@ defmodule Portal.Authentication do
     end
 
     def delete_client_tokens(queryable, subject) do
-      queryable = where(queryable, [t], t.actor_id not in subquery(legacy_gateway_actor_ids()))
+      queryable = join_token_actor(queryable, :not_legacy_gateway)
 
       scoped_or_unscoped =
         if subject, do: Safe.scoped(queryable, subject), else: Safe.unscoped(queryable)
@@ -779,6 +864,7 @@ defmodule Portal.Authentication do
     # A client token has no Site and, when bound to a device, a client device.
     def fetch_token_for_use(account_id, token_id, %Portal.Authentication.Context{type: :client}) do
       now = DateTime.utc_now()
+      enabled_provider_ids = enabled_auth_provider_ids_subquery()
 
       from(tokens in Portal.DeviceToken, as: :tokens)
       |> join(:inner, [tokens: tokens], account in assoc(tokens, :account), as: :account)
@@ -791,12 +877,20 @@ defmodule Portal.Authentication do
         as: :device
       )
       |> where([tokens: tokens], is_nil(tokens.site_id))
-      |> where([tokens: tokens, device: device], is_nil(tokens.device_id) or device.type == :client)
+      |> where(
+        [tokens: tokens, device: device],
+        is_nil(tokens.device_id) or device.type == :client
+      )
       |> where([tokens: tokens], tokens.expires_at > ^now)
       |> where([tokens: tokens], tokens.id == ^token_id)
       |> where([tokens: tokens], tokens.account_id == ^account_id)
       |> where([account: account], account.is_disabled == false)
       |> where([actor: actor], actor.is_disabled == false and actor.type != :legacy_gateway)
+      |> where(
+        [tokens: tokens],
+        is_nil(tokens.auth_provider_id) or
+          tokens.auth_provider_id in subquery(enabled_provider_ids)
+      )
       |> select([tokens: tokens], tokens)
       |> Safe.unscoped()
       |> Safe.one()
@@ -939,8 +1033,12 @@ defmodule Portal.Authentication do
       |> Safe.unscoped()
       |> Safe.update_all([])
       |> case do
-        {1, [passcode]} -> {:ok, Safe.preload(passcode, :actor)}
-        {0, _} -> {:error, :not_found}
+        {1, [passcode]} ->
+          {:ok,
+           Safe.preload(passcode, actor: from(a in Actor, where: a.account_id == ^account_id))}
+
+        {0, _} ->
+          {:error, :not_found}
       end
     end
 
@@ -1072,8 +1170,16 @@ defmodule Portal.Authentication do
       |> Safe.one!()
     end
 
-    defp legacy_gateway_actor_ids do
-      from(a in Actor, where: a.type == :legacy_gateway, select: a.id)
+    defp join_token_actor(queryable, :legacy_gateway) do
+      join(queryable, :inner, [t], a in Actor,
+        on: a.account_id == t.account_id and a.id == t.actor_id and a.type == :legacy_gateway
+      )
+    end
+
+    defp join_token_actor(queryable, :not_legacy_gateway) do
+      join(queryable, :inner, [t], a in Actor,
+        on: a.account_id == t.account_id and a.id == t.actor_id and a.type != :legacy_gateway
+      )
     end
   end
 end

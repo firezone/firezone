@@ -9,6 +9,39 @@ defmodule Portal.Billing.EventHandlerTest do
   import ExUnit.CaptureLog
   import Portal.AccountFixtures
 
+  describe "subscription_attrs/1" do
+    test "builds the plan attributes the subscription's webhook applies" do
+      trial_end = System.os_time(:second) + 3600
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_attrs", 1)
+      subscription = %{subscription | "status" => "trialing", "trial_end" => trial_end}
+
+      Stripe.stub(Stripe.fetch_product_endpoint(product))
+
+      assert {:ok, attrs} = EventHandler.subscription_attrs(subscription)
+
+      assert attrs.metadata.stripe["subscription_id"] == subscription["id"]
+      assert attrs.metadata.stripe["subscription_status"] == "trialing"
+      assert attrs.metadata.stripe["product_name"] == "Starter"
+      assert attrs.metadata.stripe["trial_ends_at"] == DateTime.from_unix!(trial_end)
+      assert attrs.metadata.stripe["add_ons"] == []
+      assert attrs.limits["users_count"] == 6
+      assert attrs.limits["sites_count"] == 10
+      refute Map.has_key?(attrs.limits, "monthly_active_users_count")
+      refute Map.has_key?(attrs, :is_disabled)
+      refute Map.has_key?(attrs, :disabled_reason)
+    end
+
+    test "returns an error when the product cannot be fetched" do
+      {product, _price, subscription} = Stripe.build_all(:starter, "cus_attrs", 1)
+
+      Stripe.stub([{"GET", "/v1/products/#{product["id"]}", 500, %{"error" => "Server error"}}])
+
+      capture_log(fn ->
+        assert {:error, :retry_later} = EventHandler.subscription_attrs(subscription)
+      end)
+    end
+  end
+
   describe "handle_event/1 for invoice.finalized" do
     test "retries the event when the YC deal cap check fails" do
       Req.Test.stub(Portal.Billing.Stripe.APIClient, fn conn ->
@@ -65,27 +98,6 @@ defmodule Portal.Billing.EventHandlerTest do
         assert {:ok, _event} = EventHandler.handle_event(event)
         assert Portal.Billing.Stripe.ProcessedEvents.event_processed?(event["id"])
       end
-    end
-  end
-
-  describe "Database.create_x509_provider/1" do
-    test "rolls back the parent when the child insert fails" do
-      account = account_fixture()
-      id = Ecto.UUID.generate()
-
-      Repo.insert!(%Portal.AuthProvider{id: id, account_id: account.id, type: :email_otp})
-
-      Repo.insert!(%Portal.X509.AuthProvider{
-        id: id,
-        account_id: account.id,
-        name: "Existing child",
-        context: :clients_only,
-        is_disabled: true
-      })
-
-      assert {:error, %Ecto.Changeset{}} = Database.create_x509_provider(account)
-
-      refute Repo.get_by(Portal.AuthProvider, account_id: account.id, type: :x509)
     end
   end
 
@@ -149,6 +161,35 @@ defmodule Portal.Billing.EventHandlerTest do
       updated_account = Portal.Repo.get!(Portal.Account, account.id)
       assert updated_account.name == "Friendly Display Name"
       assert updated_account.legal_name == "Legal Corp Inc"
+    end
+
+    test "syncs the billing address", %{account: account} do
+      address = %{"line1" => "1 Main St", "city" => "Oakland", "country" => "US"}
+
+      stripe = handle_address_update(account, address)
+      assert stripe.billing_address.city == "Oakland"
+      assert stripe.customer_id == account.metadata.stripe.customer_id
+    end
+
+    test "removes a billing address that was removed in Stripe", %{account: account} do
+      account =
+        update_account(account, metadata: %{stripe: %{billing_address: %{city: "Oakland"}}})
+
+      assert account.metadata.stripe.billing_address.city == "Oakland"
+      assert handle_address_update(account, nil).billing_address == nil
+    end
+
+    defp handle_address_update(account, address) do
+      customer =
+        [id: account.metadata.stripe.customer_id, metadata: %{"account_id" => account.id}]
+        |> Stripe.build_customer()
+        |> Map.put("address", address)
+
+      Stripe.stub(Stripe.fetch_customer_endpoint(customer))
+      event = Stripe.build_event("customer.updated", customer)
+      assert {:ok, _event} = EventHandler.handle_event(event)
+
+      Portal.Repo.get!(Portal.Account, account.id).metadata.stripe
     end
 
     test "applies an account slug edited in Stripe", %{account: account} do
@@ -355,12 +396,6 @@ defmodule Portal.Billing.EventHandlerTest do
       assert email_provider != nil
       assert email_provider.name == "Email (OTP)"
 
-      # X.509 provider should be created disabled by default
-      x509_provider = Portal.Repo.get_by(Portal.X509.AuthProvider, account_id: account.id)
-      assert x509_provider.name == "X.509"
-      assert x509_provider.context == :clients_only
-      assert x509_provider.is_disabled
-
       # Admin actor should be created
       admin = Portal.Repo.get_by(Portal.Actor, account_id: account.id, type: :account_admin_user)
       assert admin != nil
@@ -371,7 +406,10 @@ defmodule Portal.Billing.EventHandlerTest do
         Portal.Repo.get_by!(Portal.Resource, account_id: account.id, type: :device_pool)
 
       assert pool.name == "My devices"
-      assert pool.device_membership_criteria == Portal.Resource.DeviceMembershipCriteria.own_devices()
+
+      assert pool.device_membership_criteria ==
+               Portal.Resource.DeviceMembershipCriteria.own_devices()
+
       assert is_nil(pool.address)
 
       assert Portal.Repo.get_by!(Portal.Group, account_id: account.id, name: "Everyone")
@@ -465,6 +503,7 @@ defmodule Portal.Billing.EventHandlerTest do
                  limit: "adhoc_service_accounts_count"
                }
              ] = updated.metadata.stripe.add_ons
+
       assert updated.limits.monthly_active_users_count == 100
     end
 
@@ -564,6 +603,39 @@ defmodule Portal.Billing.EventHandlerTest do
 
       assert log =~ "Ignoring add-on for unknown limit"
       assert Portal.Repo.get!(Portal.Account, account.id).is_disabled == false
+    end
+
+    test "leaves the staff-set unified_devices flag alone", %{
+      account: account,
+      customer: customer
+    } do
+      account = put_unified_devices(account, true)
+      assert account.metadata.stripe.customer_id == "cus_existing123"
+
+      {product, _price, subscription} =
+        Stripe.build_all(:enterprise, account.metadata.stripe.customer_id, 10)
+
+      Stripe.stub(
+        Stripe.fetch_customer_endpoint(customer) ++
+          Stripe.fetch_product_endpoint(product)
+      )
+
+      assert {:ok, _event} =
+               EventHandler.handle_event(
+                 Stripe.build_event("customer.subscription.updated", subscription)
+               )
+
+      assert {:ok, _event} =
+               EventHandler.handle_event(Stripe.build_event("customer.updated", customer))
+
+      assert {:ok, _account} =
+               Database.update_account_by_id(account.id, %{
+                 metadata: %{stripe: %{customer_id: "cus_other"}}
+               })
+
+      updated = Portal.Repo.get!(Portal.Account, account.id)
+      assert updated.metadata.unified_devices == true
+      assert updated.metadata.stripe.customer_id == "cus_other"
     end
 
     test "processes plan product and warns on unrecognized product", %{

@@ -49,6 +49,15 @@ pub fn flow_logs() -> Option<PathBuf> {
     )
 }
 
+/// Updates the Tunnel service downloads, `C:/ProgramData/$BUNDLE_ID/updates`.
+pub fn tunnel_service_updates() -> Option<PathBuf> {
+    Some(
+        get_known_folder_path(KnownFolder::ProgramData)?
+            .join(BUNDLE_ID)
+            .join("updates"),
+    )
+}
+
 /// e.g. `C:\Users\Alice\AppData\Local\dev.firezone.client\data\logs`
 ///
 /// See connlib docs for details

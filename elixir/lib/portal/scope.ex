@@ -179,10 +179,12 @@ defmodule Portal.Scope do
     do: "List an actor's linked identities, and unlink them."
 
   def description(:gateway_tokens),
-    do: "Mint, rotate and revoke the tokens gateways join a site with, including when creating a gateway."
+    do:
+      "Mint, rotate and revoke the tokens gateways join a site with, including when creating a gateway."
 
   def description(:gateways),
-    do: "List, create, edit and delete the gateways serving a site. Creating one with its token also needs gateway tokens."
+    do:
+      "List, create, edit and delete the gateways serving a site. Creating one with its token also needs gateway tokens."
 
   def description(:groups),
     do: "List, create, edit and delete groups, and change who belongs to them."
@@ -193,7 +195,8 @@ defmodule Portal.Scope do
     do: "List, create, edit and delete the policies granting access."
 
   def description(:posture_providers),
-    do: "List posture providers and the devices they report, and rename, disable or delete providers."
+    do:
+      "List posture providers and the devices they report, and rename, disable or delete providers."
 
   def description(:resources),
     do: "List, create, edit and delete resources and their pool members."

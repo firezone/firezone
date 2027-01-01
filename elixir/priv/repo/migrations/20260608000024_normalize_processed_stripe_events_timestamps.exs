@@ -17,9 +17,15 @@ defmodule Portal.Repo.Migrations.NormalizeProcessedStripeEventsTimestamps do
     execute("SET LOCAL lock_timeout TO '5s'")
 
     execute(~s|ALTER TABLE "processed_stripe_events" ALTER COLUMN "processed_at" DROP DEFAULT|)
-    execute(~s|ALTER TABLE "processed_stripe_events" ALTER COLUMN "event_created_at" TYPE #{target_type}, ALTER COLUMN "inserted_at" TYPE #{target_type}, ALTER COLUMN "processed_at" TYPE #{target_type}, ALTER COLUMN "updated_at" TYPE #{target_type}|)
+
+    execute(
+      ~s|ALTER TABLE "processed_stripe_events" ALTER COLUMN "event_created_at" TYPE #{target_type}, ALTER COLUMN "inserted_at" TYPE #{target_type}, ALTER COLUMN "processed_at" TYPE #{target_type}, ALTER COLUMN "updated_at" TYPE #{target_type}|
+    )
+
     # Re-created so the catalog holds a native default for the new type
     # instead of one rewritten through a cast.
-    execute(~s|ALTER TABLE "processed_stripe_events" ALTER COLUMN "processed_at" SET DEFAULT now()|)
+    execute(
+      ~s|ALTER TABLE "processed_stripe_events" ALTER COLUMN "processed_at" SET DEFAULT now()|
+    )
   end
 end

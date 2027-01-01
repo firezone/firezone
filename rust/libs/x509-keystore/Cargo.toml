@@ -6,9 +6,9 @@ authors = ["Firezone, Inc."]
 license = { workspace = true }
 
 [dependencies]
+managed-certificate-claims = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-x509-claims = { workspace = true }
 x509-credential = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -28,13 +28,13 @@ windows = { workspace = true, features = [
 windows-core = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+aws-lc-rs = { workspace = true }
 cryptoki = { workspace = true }
-ring = { workspace = true }
 x509-parser = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
+aws-lc-rs = { workspace = true }
 base64 = { workspace = true, features = ["std"] }
-ring = { workspace = true }
 x509-parser = { workspace = true }
 
 [lints]

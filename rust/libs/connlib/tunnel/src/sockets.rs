@@ -1,9 +1,8 @@
 use crate::otel;
-use crate::packet_counts::UdpPacketCounts;
 use anyhow::{Context as _, ErrorExt as _, Result};
 use futures::{FutureExt as _, future::BoxFuture, ready};
 use ip_packet::IpVersion;
-use opentelemetry::metrics::Counter;
+use otel_instruments::UdpPacketCounts;
 use snownet::Transmit;
 use socket_factory::{
     DatagramBatch, DatagramIn, DatagramOut, PerfUdpSocket, SocketFactory, UdpSocket,
@@ -25,6 +24,10 @@ use tokio::sync::mpsc::{
     error::{SendError, TrySendError},
 };
 use tokio::sync::oneshot;
+
+pub const DEFAULT_LISTEN_PORT: u16 = EPHEMERAL_PORT_RANGE_START + FIRE;
+const EPHEMERAL_PORT_RANGE_START: u16 = 49152;
+const FIRE: u16 = 3473; // "FIRE" when typed on a phone pad.
 
 /// How many outgoing UDP batches the send task drains from a socket's channel per wakeup.
 ///
@@ -115,8 +118,7 @@ pub(crate) struct Sockets {
     bind_errors: VecDeque<anyhow::Error>,
     /// Shared with the send task of every socket, so it outlives [`Sockets::rebind`].
     force_relayed_connections: Arc<AtomicBool>,
-    packet_counter: Counter<u64>,
-    dropped_packets: Counter<u64>,
+    dropped_packets: otel_instruments::DroppedPackets,
 
     /// The vector to receive the next batches into, unless it is lent out to a [`ReceivedDatagrams`].
     recv_batches: Option<Vec<DatagramBatch>>,
@@ -125,29 +127,26 @@ pub(crate) struct Sockets {
 }
 
 impl Sockets {
-    /// Creates sockets for both families, bound to the unspecified address on `listen_port`.
+    /// Creates sockets for both families, bound to the unspecified address and `listen_port`.
     pub fn new(socket_factory: Arc<dyn SocketFactory<UdpSocket>>, listen_port: u16) -> Self {
-        let mut sockets = Self::without_sockets(Some(socket_factory), listen_port);
+        let mut sockets = Self::without_sockets(Some(socket_factory));
+        sockets.listen_port = listen_port;
         sockets.rebind();
 
         sockets
     }
 
-    fn without_sockets(
-        socket_factory: Option<Arc<dyn SocketFactory<UdpSocket>>>,
-        listen_port: u16,
-    ) -> Self {
+    fn without_sockets(socket_factory: Option<Arc<dyn SocketFactory<UdpSocket>>>) -> Self {
         Self {
             socket_factory,
-            listen_port,
+            listen_port: DEFAULT_LISTEN_PORT,
             socket_v4: None,
             socket_v6: None,
             overflow_v4: VecDeque::new(),
             overflow_v6: VecDeque::new(),
             bind_errors: VecDeque::new(),
             force_relayed_connections: Arc::default(),
-            packet_counter: otel_instruments::network_packets(),
-            dropped_packets: otel_instruments::network_packet_dropped(),
+            dropped_packets: otel_instruments::DroppedPackets::new(),
             recv_batches: Some(Vec::with_capacity(2 * UDP_RECV_BATCH_LIMIT)),
             returned_recv_batches: Arc::default(),
         }
@@ -167,6 +166,42 @@ impl Sockets {
 
         self.socket_v4 = self.bind(&socket_factory, unspecified_v4(self.listen_port));
         self.socket_v6 = self.bind(&socket_factory, unspecified_v6(self.listen_port));
+    }
+
+    /// Drops the items waiting for room and binds new sockets to a port that the OS picks.
+    ///
+    /// IPv6 binds to the port IPv4 got. If it is taken there, we try another one.
+    pub fn rebind_to_new_port(&mut self) {
+        const ATTEMPTS: usize = 5;
+
+        self.overflow_v4.clear();
+        self.overflow_v6.clear();
+
+        let Some(socket_factory) = self.socket_factory.clone() else {
+            // Fake sockets have no OS to pick a port, so they move to the next one.
+            self.listen_port = self.listen_port.wrapping_add(1).max(1);
+            return;
+        };
+
+        for _ in 0..ATTEMPTS {
+            self.socket_v4 = None;
+            self.socket_v6 = None;
+
+            self.socket_v4 = self.bind(&socket_factory, unspecified_v4(0));
+            let port = self.socket_v4.as_ref().map_or(0, |s| s.port);
+            self.socket_v6 = self.bind(&socket_factory, unspecified_v6(port));
+
+            match (&self.socket_v4, &self.socket_v6) {
+                (Some(v4), Some(v6)) if v4.port != v6.port => {
+                    tracing::debug!(port, "UDP port is taken for IPv6");
+                }
+                _ => break,
+            }
+        }
+
+        if let Some(socket) = self.socket_v4.as_ref().or(self.socket_v6.as_ref()) {
+            self.listen_port = socket.port;
+        }
     }
 
     pub fn listen_port(&self) -> u16 {
@@ -225,20 +260,16 @@ impl Sockets {
         };
 
         if overflow.len() >= QUEUE_SIZE {
-            self.dropped_packets.add(
+            self.dropped_packets.record(
+                otel_instruments::Interface::Udp(transmit.dst),
+                otel_instruments::Direction::Transmit,
+                tunnel_proto::DropReason::QueueFull,
                 1,
-                &[
-                    otel::attr::network_transport_udp(),
-                    otel::attr::network_io_direction_transmit(),
-                    otel::attr::network_type_for_addr(transmit.dst),
-                    otel::attr::error_type("QueueFull"),
-                ],
+                [],
             );
             tracing::trace!(dst = %transmit.dst, "UDP socket is full; dropping datagram");
             return;
         }
-
-        UdpPacketCounts::transmit(&self.packet_counter).record(&transmit.payload);
 
         let datagram = DatagramOut {
             src: transmit.src,
@@ -438,6 +469,8 @@ const _: () = {
 
 struct ThreadedUdpSocket {
     thread_name: String,
+    /// The local port the socket is bound to.
+    port: u16,
     join_handle: Option<std::thread::JoinHandle<()>>,
     main_thread_ends: Option<MainThreadEnds>,
 }
@@ -545,6 +578,7 @@ impl ThreadedUdpSocket {
                 };
 
                 let io_error_counter = otel_instruments::network_errors();
+                let packet_counter = otel_instruments::network_packet_count();
 
                 let send_buffer_size = read_end_var_usize("FIREZONE_UDP_SEND_BUFFER_SIZE")
                     .inspect_err(|e| {
@@ -561,10 +595,11 @@ impl ThreadedUdpSocket {
 
                 socket.set_buffer_sizes(send_buffer_size, recv_buffer_size);
 
+                let port = socket.port();
                 let socket = Arc::new(socket);
 
                 let send = runtime.spawn({
-                    let io_error_counter = io_error_counter.clone();
+                    let dropped_packets = otel_instruments::DroppedPackets::new();
                     let error_tx = error_tx.clone();
                     let socket = socket.clone();
 
@@ -581,21 +616,25 @@ impl ThreadedUdpSocket {
                                 return Ok(());
                             }
 
+                            let dst = datagram.dst;
+                            let num_segments =
+                                datagram.packet.len().div_ceil(datagram.segment_size);
+                            let mut transmitted = UdpPacketCounts::transmit(&packet_counter);
+                            for segment in datagram.packet.chunks(datagram.segment_size) {
+                                transmitted.record(datagram.dst, segment);
+                            }
+
                             let Err(e) = socket.send(datagram).await else {
                                 return Ok(());
                             };
+                            transmitted.discard();
 
-                            if let Some(io) = e.any_downcast_ref::<io::Error>() {
-                                io_error_counter.add(
-                                    1,
-                                    &[
-                                        otel::attr::network_io_direction_transmit(),
-                                        otel::attr::network_type_for_addr(preferred_addr),
-                                        otel::attr::io_error_type(io),
-                                        otel::attr::io_error_code(io),
-                                    ],
-                                );
-                            }
+                            dropped_packets.record_error(
+                                otel_instruments::Interface::Udp(dst),
+                                otel_instruments::Direction::Transmit,
+                                &e,
+                                num_segments,
+                            );
 
                             // Dedicated channel so errors can't hold up received datagrams, dropped
                             // when full so they can't hold up the datagrams to send either.
@@ -660,8 +699,10 @@ impl ThreadedUdpSocket {
                                                 otel::attr::network_io_direction_receive(),
                                                 otel::attr::network_type_for_addr(preferred_addr),
                                                 otel::attr::io_error_type(io),
-                                                otel::attr::io_error_code(io),
-                                            ],
+                                            ]
+                                            .into_iter()
+                                            .chain(otel::attr::io_error_code(io))
+                                            .collect::<Vec<_>>(),
                                         );
                                     }
 
@@ -690,7 +731,7 @@ impl ThreadedUdpSocket {
                     }
                 });
 
-                let _ = startup_tx.send(Ok(()));
+                let _ = startup_tx.send(Ok(port));
 
                 runtime.block_on(async move {
                     futures::future::select(send, receive).await;
@@ -700,10 +741,11 @@ impl ThreadedUdpSocket {
                 });
             })?;
 
-        startup_rx.recv().map_err(io::Error::other)??;
+        let port = startup_rx.recv().map_err(io::Error::other)??;
 
         Ok(Self {
             thread_name,
+            port,
             join_handle: Some(join_handle),
             main_thread_ends: Some(main_thread_ends),
         })
@@ -810,12 +852,13 @@ impl Drop for ThreadedUdpSocket {
 }
 
 impl Sockets {
-    /// Creates sockets for both families without threads; the returned ends play their part.
-    pub(crate) fn fake() -> (Self, SocketThreadEnds, SocketThreadEnds) {
+    /// Creates sockets for both families on `listen_port` without threads; the returned ends play their part.
+    pub(crate) fn fake(listen_port: u16) -> (Self, SocketThreadEnds, SocketThreadEnds) {
         let fake_socket = |addr: SocketAddr| {
             let (main_thread_ends, socket_thread_ends) = channels(addr);
             let socket = ThreadedUdpSocket {
                 thread_name: "fake".to_owned(),
+                port: addr.port(),
                 join_handle: None,
                 main_thread_ends: Some(main_thread_ends),
             };
@@ -828,7 +871,8 @@ impl Sockets {
         let sockets = Self {
             socket_v4: Some(socket_v4),
             socket_v6: Some(socket_v6),
-            ..Self::without_sockets(None, 0)
+            listen_port,
+            ..Self::without_sockets(None)
         };
 
         (sockets, ends_v4, ends_v6)

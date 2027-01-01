@@ -3,6 +3,7 @@ defmodule Portal.Changes.Hooks.SantaDevicesTest do
   import Portal.Changes.Hooks.SantaDevices
   import Portal.DevicePostureFixtures
   import Portal.SantaFixtures
+  import Portal.WALFixtures
   alias Portal.Changes.Change
   alias Portal.Santa
   alias Portal.PubSub
@@ -11,14 +12,6 @@ defmodule Portal.Changes.Hooks.SantaDevicesTest do
     account = device_posture_account_fixture()
     :ok = PubSub.Changes.subscribe(account.id, :santa_devices)
     %{account: account, provider: santa_posture_provider_fixture(account: account)}
-  end
-
-  # A WAL row: every column under a string key.
-  defp wal(row) do
-    row
-    |> Map.from_struct()
-    |> Map.drop([:__meta__])
-    |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
   end
 
   test "an insert is broadcast to the account", %{provider: provider} do
@@ -42,7 +35,9 @@ defmodule Portal.Changes.Hooks.SantaDevicesTest do
     }
   end
 
-  test "a rewrite that only touched the sync bookkeeping is broadcast like any other", %{provider: provider} do
+  test "a rewrite that only touched the sync bookkeeping is broadcast like any other", %{
+    provider: provider
+  } do
     row = santa_device_fixture(provider: provider, last_seen_client_mode: "LOCKDOWN")
     later = DateTime.add(DateTime.utc_now(), 3600)
 
@@ -55,6 +50,11 @@ defmodule Portal.Changes.Hooks.SantaDevicesTest do
 
     assert :ok == on_delete(11, wal(row))
 
-    assert_receive %Change{op: :delete, lsn: 11, old_struct: %Santa.Device{serial_number: "SER-1"}, struct: nil}
+    assert_receive %Change{
+      op: :delete,
+      lsn: 11,
+      old_struct: %Santa.Device{serial_number: "SER-1"},
+      struct: nil
+    }
   end
 end

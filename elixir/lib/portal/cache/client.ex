@@ -268,7 +268,10 @@ defmodule Portal.Cache.Client do
       Enum.map(raw_connectable, fn resource ->
         case resource.type do
           :device_pool ->
-            %{resource | devices: render_pool_devices(resource.id, pool_members, device_addresses)}
+            %{
+              resource
+              | devices: render_pool_devices(resource.id, pool_members, device_addresses)
+            }
 
           _ ->
             resource
@@ -584,13 +587,13 @@ defmodule Portal.Cache.Client do
   end
 
   @doc """
-    Reacts to an update of a non-self client device. If the device is a member of any
+    Reacts to an update of a non-self device. If the device is a member of any
     connectable pool and its addresses changed, returns the affected pool resources for
     the channel to push as `resource_created_or_updated`.
   """
   @spec handle_member_device_update(t(), Portal.Device.t(), Authentication.Subject.t()) ::
           {:ok, [Cache.Cacheable.Resource.t()], [Ecto.UUID.t()], t()}
-  def handle_member_device_update(cache, %Portal.Device{type: :client} = device, _subject) do
+  def handle_member_device_update(cache, %Portal.Device{} = device, _subject) do
     did_bytes = dump!(device.id)
     new_ipv4 = device.ipv4.address
     new_ipv6 = device.ipv6.address
@@ -627,7 +630,7 @@ defmodule Portal.Cache.Client do
   end
 
   @doc """
-    Reacts to deletion of a non-self client device. Removes the device from every pool
+    Reacts to deletion of a non-self device. Removes the device from every pool
     it was a member of, recomputes affected pools' addresses, and returns the device's
     last-known addresses so the channel can push `client_device_access_denied`.
 
@@ -636,7 +639,7 @@ defmodule Portal.Cache.Client do
   """
   @spec handle_member_device_delete(t(), Portal.Device.t()) ::
           {:ok, denied_addresses(), [Cache.Cacheable.Resource.t()], [Ecto.UUID.t()], t()}
-  def handle_member_device_delete(cache, %Portal.Device{type: :client} = device) do
+  def handle_member_device_delete(cache, %Portal.Device{} = device) do
     did_bytes = dump!(device.id)
     addresses = Map.get(cache.device_addresses, did_bytes)
 
@@ -903,34 +906,52 @@ defmodule Portal.Cache.Client do
 
   defmodule Database do
     import Ecto.Query
+    alias Portal.Resource.DeviceMembershipCriteria
     alias Portal.Safe
 
+    # Starts from the actor's own memberships so the cost follows how many groups the
+    # actor is in, not how many members the account's policy groups have. The resource
+    # and site are joined on the account so their lookups use the primary keys.
     def all_policies_for_actor_id!(actor_id, subject) do
+      account_id = subject.account.id
+
+      member_group_ids =
+        from(m in Portal.Membership,
+          where: m.account_id == ^account_id and m.actor_id == ^actor_id,
+          select: m.group_id
+        )
+
       # Service accounts don't get access to the "Everyone" group - they must have explicit memberships
-      include_everyone_group = subject.actor.type in [:account_user, :account_admin_user]
+      group_filter =
+        if subject.actor.type in [:account_user, :account_admin_user] do
+          everyone_group_ids =
+            from(g in Portal.Group,
+              where: g.account_id == ^account_id,
+              where: g.type == :managed and g.name == "Everyone",
+              select: g.id
+            )
+
+          dynamic(
+            [policies: p],
+            p.group_id in subquery(member_group_ids) or
+              p.group_id in subquery(everyone_group_ids)
+          )
+        else
+          dynamic([policies: p], p.group_id in subquery(member_group_ids))
+        end
 
       from(p in Portal.Policy, as: :policies)
       |> where([policies: p], p.is_disabled == false)
-      |> join(:inner, [policies: p], ag in Portal.Group,
-        on: ag.id == p.group_id and ag.account_id == p.account_id,
-        as: :group
+      |> where(^group_filter)
+      |> join(:inner, [policies: p], r in assoc(p, :resource),
+        on: r.account_id == p.account_id,
+        as: :resource
       )
-      |> join(:inner, [policies: p], actor in Portal.Actor,
-        on: actor.id == ^actor_id and actor.account_id == p.account_id,
-        as: :actor
+      |> join(:left, [resource: r], s in assoc(r, :site),
+        on: s.account_id == r.account_id,
+        as: :site
       )
-      |> join(:left, [group: ag], m in Portal.Membership,
-        on: m.group_id == ag.id and m.account_id == ag.account_id,
-        as: :memberships
-      )
-      |> where(
-        [memberships: m, group: ag, actor: a],
-        m.actor_id == ^actor_id or
-          (^include_everyone_group and
-             ag.type == :managed and
-             ag.name == "Everyone")
-      )
-      |> preload(resource: :site)
+      |> preload([resource: r, site: s], resource: {r, site: s})
       |> Safe.scoped(subject)
       |> Safe.all()
     end
@@ -977,8 +998,12 @@ defmodule Portal.Cache.Client do
 
     def fetch_resource_by_id(id, subject) do
       result =
-        from(r in Portal.Resource, where: r.id == ^id)
-        |> preload([:site])
+        from(r in Portal.Resource,
+          left_join: s in assoc(r, :site),
+          on: s.account_id == r.account_id,
+          where: r.id == ^id,
+          preload: [site: s]
+        )
         |> Safe.scoped(subject)
         |> Safe.one()
 
@@ -998,14 +1023,15 @@ defmodule Portal.Cache.Client do
     end
 
     @doc """
-      The `{ipv4_tuple, ipv6_tuple}` of every listed device that is a client of the account,
+      The `{ipv4_tuple, ipv6_tuple}` of every listed device of the account that a pool may hold,
       keyed by device id bytes.
     """
     def all_client_addresses([], _subject), do: %{}
 
     def all_client_addresses(device_ids, subject) do
       from(d in Portal.Device, as: :devices)
-      |> where([devices: d], d.type == :client and d.id in ^device_ids)
+      |> where([devices: d], d.id in ^device_ids)
+      |> where(^DeviceMembershipCriteria.targets())
       |> select([devices: d], {d.id, d.ipv4, d.ipv6})
       |> Safe.scoped(subject)
       |> Safe.all()
@@ -1019,6 +1045,5 @@ defmodule Portal.Cache.Client do
           end)
       end
     end
-
   end
 end

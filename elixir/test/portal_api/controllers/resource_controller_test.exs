@@ -26,6 +26,7 @@ defmodule PortalAPI.ResourceControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/resources")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -202,7 +203,12 @@ defmodule PortalAPI.ResourceControllerTest do
 
     test "filters by ip_stack", %{conn: conn, account: account, actor: actor} do
       resource =
-        resource_fixture(account: account, type: :dns, address: "app.example.com", ip_stack: :dual)
+        resource_fixture(
+          account: account,
+          type: :dns,
+          address: "app.example.com",
+          ip_stack: :dual
+        )
 
       _other =
         resource_fixture(
@@ -257,6 +263,7 @@ defmodule PortalAPI.ResourceControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       resource = resource_fixture(account: account)
       conn = get(conn, "/resources/#{resource.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -316,6 +323,7 @@ defmodule PortalAPI.ResourceControllerTest do
   describe "create/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = post(conn, "/resources", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -393,7 +401,12 @@ defmodule PortalAPI.ResourceControllerTest do
         |> authorize_conn(actor)
         |> put_req_header("content-type", "application/json")
         |> post("/resources",
-          resource: %{"name" => "No address", "type" => "dns", "address" => nil, "site_id" => site.id}
+          resource: %{
+            "name" => "No address",
+            "type" => "dns",
+            "address" => nil,
+            "site_id" => site.id
+          }
         )
 
       assert %{"status" => 422, "validation_errors" => %{"address" => ["can't be blank"]}} =
@@ -410,8 +423,20 @@ defmodule PortalAPI.ResourceControllerTest do
 
       rules = [
         %{"device" => %{"field" => "id", "op" => "in", "value" => [device.id]}},
-        %{"device" => %{"field" => "actor_id", "op" => "eq", "value" => %{"subject" => "actor_id"}}},
-        %{"device" => %{"field" => "account_id", "op" => "eq", "value" => %{"subject" => "account_id"}}},
+        %{
+          "device" => %{
+            "field" => "actor_id",
+            "op" => "eq",
+            "value" => %{"subject" => "actor_id"}
+          }
+        },
+        %{
+          "device" => %{
+            "field" => "account_id",
+            "op" => "eq",
+            "value" => %{"subject" => "account_id"}
+          }
+        },
         %{"actor_group" => %{"field" => "id", "op" => "eq", "value" => group.id}}
       ]
 
@@ -434,7 +459,9 @@ defmodule PortalAPI.ResourceControllerTest do
         refute resp["data"]["site_id"]
 
         pool = Repo.get_by!(Portal.Resource, account_id: account.id, id: resp["data"]["id"])
-        assert Portal.Resource.DeviceMembershipCriteria.to_map(pool.device_membership_criteria) == criteria
+
+        assert Portal.Resource.DeviceMembershipCriteria.to_map(pool.device_membership_criteria) ==
+                 criteria
       end
     end
 
@@ -586,6 +613,7 @@ defmodule PortalAPI.ResourceControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       resource = resource_fixture(account: account)
       conn = put(conn, "/resources/#{resource.id}", %{})
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -897,6 +925,7 @@ defmodule PortalAPI.ResourceControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       resource = resource_fixture(account: account)
       conn = delete(conn, "/resources/#{resource.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

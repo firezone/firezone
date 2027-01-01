@@ -98,7 +98,7 @@ defmodule PortalWeb.Session.Redirector do
         actor_name,
         identifier,
         %Portal.DeviceToken{} = token,
-        state
+        params
       ) do
     if Portal.Account.active?(account) do
       fragment = Portal.Authentication.encode_fragment!(token)
@@ -107,7 +107,8 @@ defmodule PortalWeb.Session.Redirector do
         actor_name: actor_name,
         fragment: fragment,
         identity_provider_identifier: identifier,
-        state: state
+        state: params["state"],
+        callback: params["callback"]
       }
 
       redirect_url = ~p"/#{account}/sign_in/client_redirect"
@@ -204,7 +205,10 @@ defmodule PortalWeb.Session.Redirector do
     Phoenix.Controller.redirect(conn, external: post_sign_out_url)
   end
 
-  def signed_out(%Plug.Conn{assigns: %{account: %Portal.Account{} = account}} = conn, account_or_slug) do
+  def signed_out(
+        %Plug.Conn{assigns: %{account: %Portal.Account{} = account}} = conn,
+        account_or_slug
+      ) do
     conn
     |> delete_oauth_session(account)
     |> Phoenix.Controller.redirect(to: ~p"/#{account_or_slug}")

@@ -49,6 +49,53 @@ defmodule PortalWeb.SignInHTML do
     """
   end
 
+  def client_callback(assigns) do
+    ~H"""
+    <!DOCTYPE html>
+    <html lang="en" class="scrollbar-gutter-stable">
+      <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="referrer" content="no-referrer" />
+        <link rel="icon" href={~p"/favicon.ico"} sizes="any" />
+        <link rel="icon" href={~p"/images/favicon.svg"} type="image/svg+xml" />
+        <link rel="apple-touch-icon" href={~p"/images/apple-touch-icon.png"} />
+        <link rel="manifest" href={~p"/site.webmanifest"} />
+        <meta name="theme-color" content="#FF7300" />
+        <.live_title suffix=" · Firezone">
+          {assigns[:page_title] || "Firezone"}
+        </.live_title>
+        <link
+          phx-track-static
+          rel="stylesheet"
+          nonce={@conn.private[:csp_nonce]}
+          href={~p"/assets/app.css"}
+        />
+        <link
+          phx-track-static
+          rel="stylesheet"
+          nonce={@conn.private[:csp_nonce]}
+          href={~p"/assets/main.css"}
+        />
+      </head>
+      <body class="bg-surface min-h-screen flex items-center justify-center">
+        <div class="w-full max-w-sm px-4 py-12 text-center">
+          <h1 class="text-xl font-semibold text-heading tracking-tight">
+            Return to the Firezone app
+          </h1>
+          <p class="mt-2 text-sm text-body">
+            Finish signing in from the Firezone app.
+          </p>
+          <p class="mt-4 text-xs text-subtle">
+            If the app did not open, close this window and start signing in again from the app.
+          </p>
+        </div>
+      </body>
+    </html>
+    """
+  end
+
   def client_auth_error(assigns) do
     ~H"""
     <!DOCTYPE html>
@@ -156,8 +203,7 @@ defmodule PortalWeb.SignInHTML do
             Account disabled
           </h1>
           <p class="mt-2 text-sm text-body">
-            <span class="font-medium text-heading">{@account.name}</span>
-            has been disabled.
+            <span class="font-medium text-heading">{@account.name}</span> has been disabled.
           </p>
           <p class="mt-4 text-xs text-subtle">
             Please contact your Firezone administrator to enable this account.
@@ -239,20 +285,24 @@ defmodule PortalWeb.SignInHTML do
             </p>
             <dl class="space-y-2">
               <div class="flex gap-2">
-                <dt class="text-xs text-subtle w-28 shrink-0 pt-0.5">Signed in as</dt>
-                <dd class="text-xs text-body font-medium">{@actor_name}</dd>
+                <dt class="text-xs text-subtle w-24 sm:w-28 shrink-0 pt-0.5">Signed in as</dt>
+                <dd class="min-w-0 break-words text-xs text-body font-medium">{@actor_name}</dd>
               </div>
               <div class="flex gap-2">
-                <dt class="text-xs text-subtle w-28 shrink-0 pt-0.5">Account</dt>
-                <dd class="text-xs text-body font-medium">{@account.name}</dd>
+                <dt class="text-xs text-subtle w-24 sm:w-28 shrink-0 pt-0.5">Account</dt>
+                <dd class="min-w-0 break-words text-xs text-body font-medium">{@account.name}</dd>
               </div>
               <div class="flex gap-2">
-                <dt class="text-xs text-subtle w-28 shrink-0 pt-0.5">Slug</dt>
-                <dd class="text-xs text-body font-mono font-medium">{@account.slug}</dd>
+                <dt class="text-xs text-subtle w-24 sm:w-28 shrink-0 pt-0.5">Slug</dt>
+                <dd class="min-w-0 break-all text-xs text-body font-mono font-medium">
+                  {@account.slug}
+                </dd>
               </div>
               <div class="flex gap-2">
-                <dt class="text-xs text-subtle w-28 shrink-0 pt-0.5">Account ID</dt>
-                <dd class="text-xs text-body font-mono font-medium">{@account.id}</dd>
+                <dt class="text-xs text-subtle w-24 sm:w-28 shrink-0 pt-0.5">Account ID</dt>
+                <dd class="min-w-0 break-all text-xs text-body font-mono font-medium">
+                  {@account.id}
+                </dd>
               </div>
             </dl>
           </div>
@@ -285,24 +335,20 @@ defmodule PortalWeb.SignInHTML do
 
           <div class="pt-5 border-t border-border">
             <p class="text-xs text-subtle leading-relaxed">
-              Paste this token in the prompt opened by the Firezone Client, or set it as the
-              <code
+              Paste this token in the prompt opened by the Firezone Client, or set it as the <code
                 class="px-1 py-0.5 rounded border border-border bg-raised font-mono"
                 phx-no-format
-              >FIREZONE_TOKEN</code>
-              environment variable.
+              >FIREZONE_TOKEN</code> environment variable.
             </p>
             <p
               :if={@api_url}
               id="api-url-hint"
               class="mt-2 text-xs text-subtle leading-relaxed"
             >
-              Also set
-              <code
+              Also set <code
                 class="px-1 py-0.5 rounded border border-border bg-raised font-mono"
                 phx-no-format
-              >FIREZONE_API_URL={@api_url}</code>
-              so the Client connects to this portal.
+              >FIREZONE_API_URL={@api_url}</code> so the Client connects to this portal.
             </p>
           </div>
         </div>

@@ -3,7 +3,10 @@ defmodule Portal.Repo.Migrations.RedesignChangeLogsSchema do
 
   def up do
     rename(table(:change_logs), :inserted_at, to: :timestamp)
-    rename(index(:change_logs, [:inserted_at], name: :change_logs_inserted_at_index), to: :change_logs_timestamp_index)
+
+    rename(index(:change_logs, [:inserted_at], name: :change_logs_inserted_at_index),
+      to: :change_logs_timestamp_index
+    )
 
     alter table(:change_logs) do
       modify(:timestamp, :utc_datetime_usec, default: nil)
@@ -57,7 +60,10 @@ defmodule Portal.Repo.Migrations.RedesignChangeLogsSchema do
     end
 
     rename(table(:change_logs), :timestamp, to: :inserted_at)
-    rename(index(:change_logs, [:timestamp], name: :change_logs_timestamp_index), to: :change_logs_inserted_at_index)
+
+    rename(index(:change_logs, [:timestamp], name: :change_logs_timestamp_index),
+      to: :change_logs_inserted_at_index
+    )
 
     alter table(:change_logs) do
       modify(:inserted_at, :utc_datetime_usec, default: fragment("now()"))

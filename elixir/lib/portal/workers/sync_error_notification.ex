@@ -195,7 +195,7 @@ defmodule Portal.Workers.SyncErrorNotification do
 
   defp error_email(provider_type, provider, recipients)
        when provider_type in [:intune, :iru, :defender, :santa, :sentinelone, :sophos],
-    do: sync_email_module().posture_provider_error_email(provider, recipients)
+       do: sync_email_module().posture_provider_error_email(provider, recipients)
 
   defp error_email(provider, directory, recipients) when provider in [:entra, :google, :okta],
     do: sync_email_module().sync_error_email(directory, recipients)

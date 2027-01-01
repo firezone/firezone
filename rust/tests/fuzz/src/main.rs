@@ -8,8 +8,6 @@ use arbitrary::{Arbitrary, Unstructured};
 use clap::{Parser, ValueEnum};
 
 mod clock;
-#[cfg(fuzzing)]
-mod ijon;
 mod targets;
 
 static START_TIME: LazyLock<Instant> = LazyLock::new(clock::start_time);
@@ -22,14 +20,15 @@ fn main() -> Result<()> {
 
     let target: fn(&[u8]) = match cli.target {
         Target::IpPacket => |data| with_input(data, targets::ip_packet::test),
-        Target::RelayProto => |data| with_input(data, targets::relay_proto::test),
-        Target::Tunnel => |data| simulation::tunnel::run(data, *START_TIME),
-        Target::X509Claims => |data| with_input(data, targets::x509_claims::test),
+        Target::Relay => |data| simulation::run_relay(data, *START_TIME),
+        Target::Tunnel => |data| simulation::run_tunnel(data, *START_TIME),
+        Target::ManagedCertificateClaims => {
+            |data| with_input(data, targets::managed_certificate_claims::test)
+        }
     };
     if cli.replay.is_empty() {
         cfg_select! {
             fuzzing => {
-                ijon::prepare_runtime();
                 afl::fuzz(true, target);
 
                 return Ok(());
@@ -93,9 +92,9 @@ struct Cli {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum Target {
     IpPacket,
-    RelayProto,
+    Relay,
     Tunnel,
-    X509Claims,
+    ManagedCertificateClaims,
 }
 
 fn load_inputs(paths: Vec<PathBuf>) -> Result<Vec<(PathBuf, Vec<u8>)>> {

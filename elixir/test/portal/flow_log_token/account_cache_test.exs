@@ -17,7 +17,6 @@ defmodule Portal.FlowLogToken.AccountCacheTest do
     end
   end
 
-
   describe "fetch/2" do
     test "remembers an id with no account", %{account_id: account_id} do
       assert AccountCache.fetch(account_id, loader(nil)) == nil
@@ -102,8 +101,12 @@ defmodule Portal.FlowLogToken.AccountCacheTest do
   # after the broadcast returns.
   defp await_eviction(account_id, attempts \\ 1_000) do
     cond do
-      :ets.lookup(AccountCache, account_id) == [] -> :ok
-      attempts == 0 -> flunk("the cache kept #{account_id}")
+      :ets.lookup(AccountCache, account_id) == [] ->
+        :ok
+
+      attempts == 0 ->
+        flunk("the cache kept #{account_id}")
+
       true ->
         Process.sleep(1)
         await_eviction(account_id, attempts - 1)

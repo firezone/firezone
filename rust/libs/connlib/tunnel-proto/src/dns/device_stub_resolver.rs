@@ -5,16 +5,16 @@ use crate::{
 };
 use dns_types::DomainName;
 use fast_random_state::FastRandomState;
+use jiff::{SignedDuration, Timestamp};
 use smallvec::{SmallVec, smallvec};
 use std::{
     collections::{HashMap, VecDeque},
     iter,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    time::{Duration, Instant},
 };
 
 /// How long to wait for the portal to answer a query before giving up.
-const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+const QUERY_TIMEOUT: SignedDuration = SignedDuration::from_secs(5);
 
 /// TTL used in synthesised DNS responses for device resolutions.
 ///
@@ -62,6 +62,7 @@ pub(crate) enum Event {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
+        max_len: dns_types::MaxUdpResponseLen,
         response: dns_types::Response,
     },
 }
@@ -82,7 +83,7 @@ impl DeviceStubResolver {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
-        now: Instant,
+        now: Timestamp,
     ) -> ResolveStrategy {
         let domain = query.domain();
         let qtype = query.qtype();
@@ -194,7 +195,7 @@ impl DeviceStubResolver {
         self.events.pop_front()
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         self.pending.handle_timeout(now);
         while let Some(expiring_map::Event::EntryExpired {
             key: question,
@@ -210,7 +211,7 @@ impl DeviceStubResolver {
         }
     }
 
-    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&self) -> Option<Timestamp> {
         self.pending.poll_timeout()
     }
 
@@ -221,7 +222,7 @@ impl DeviceStubResolver {
         local: SocketAddr,
         remote: SocketAddr,
         transport: dns::Transport,
-        now: Instant,
+        now: Timestamp,
     ) -> ResolveStrategy {
         let pending = PendingQuery {
             local,
@@ -260,6 +261,7 @@ impl DeviceStubResolver {
                 local: pending.local,
                 remote: pending.remote,
                 transport: pending.transport,
+                max_len: pending.query.max_udp_response_len(),
             });
         }
     }
@@ -309,6 +311,8 @@ fn failure_response(query: &dns_types::Query, reason: &FailReason) -> dns_types:
 mod tests {
     use super::*;
     use std::net::IpAddr;
+
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
     const LOCAL: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 53);
     const REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345);
@@ -380,7 +384,7 @@ mod tests {
             LOCAL,
             remote,
             dns::Transport::Tcp,
-            Instant::now(),
+            T0,
         );
         drain(&mut resolver);
 
@@ -458,24 +462,23 @@ mod tests {
     #[test]
     fn pending_query_times_out_with_servfail() {
         let mut resolver = DeviceStubResolver::default();
-        let now = Instant::now();
         resolver.handle_query(
             &query(DEVICE, dns_types::RecordType::A),
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            now,
+            T0,
         );
         resolver.handle_query(
             &query(DEVICE, dns_types::RecordType::A).with_id(42),
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            now + Duration::from_secs(1),
+            T0 + SignedDuration::from_secs(1),
         );
         drain(&mut resolver);
 
-        resolver.handle_timeout(now + QUERY_TIMEOUT);
+        resolver.handle_timeout(T0 + QUERY_TIMEOUT);
 
         let events = drain(&mut resolver);
         assert_eq!(events.len(), 2);
@@ -552,11 +555,11 @@ mod tests {
     fn lists_the_first_names_that_fit_in_a_message_and_notes_how_many() {
         let mut resolver = DeviceStubResolver::default();
         resolver.handle_query(
-            &query("all-devices.firezone.network", dns_types::RecordType::PTR).with_edns(),
+            &query("all-devices.firezone.network", dns_types::RecordType::PTR).with_edns(1232),
             LOCAL,
             REMOTE,
             dns::Transport::Tcp,
-            Instant::now(),
+            T0,
         );
         drain(&mut resolver);
         let names = (0..2_000)
@@ -572,7 +575,7 @@ mod tests {
         let [Event::SendResponse { response, .. }] = events.as_slice() else {
             panic!("unexpected events: {events:?}")
         };
-        let bytes = response.clone().into_bytes(u16::MAX);
+        let bytes = response.clone().into_tcp_bytes();
         let response = dns_types::Response::parse(&bytes).unwrap();
         let listed = response.records().count();
         assert!(!response.truncated());
@@ -615,7 +618,7 @@ mod tests {
             LOCAL,
             REMOTE,
             dns::Transport::Udp,
-            Instant::now(),
+            T0,
         )
     }
 

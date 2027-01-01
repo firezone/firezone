@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::time::Duration;
 
 use connlib_model::{ClientId, RelayId, ResourceId};
 use dns_types::{DoHUrl, DomainName};
 use ip_network::IpNetwork;
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use serde_with::{DurationSeconds, serde_as};
-use std::fmt;
+use serde_with::serde_as;
 use std::ops::RangeInclusive;
 
 pub mod client;
@@ -25,8 +24,8 @@ pub use key::{Key, SecretKey};
 pub struct Authorization {
     pub client_id: ClientId,
     pub resource_id: ResourceId,
-    #[serde_as(as = "DurationSeconds<u64>")]
-    pub expires_at: Duration,
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    pub expires_at: jiff::Timestamp,
 }
 
 /// Group the authorizations of an `init` message by client, for resyncing
@@ -137,50 +136,6 @@ impl SnownetCapabilities {
     pub const LOCAL: Self = Self { frostlink: true };
 }
 
-#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Hash)]
-#[serde(tag = "protocol", rename_all = "snake_case")]
-pub enum DnsServer {
-    IpPort(IpDnsServer),
-}
-
-impl fmt::Debug for DnsServer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::IpPort(IpDnsServer { address }) => address.fmt(f),
-        }
-    }
-}
-
-impl DnsServer {
-    pub fn ip(&self) -> IpAddr {
-        match self {
-            DnsServer::IpPort(s) => s.address.ip(),
-        }
-    }
-
-    pub fn address(&self) -> SocketAddr {
-        match self {
-            DnsServer::IpPort(s) => s.address,
-        }
-    }
-}
-
-impl<T> From<T> for DnsServer
-where
-    T: Into<SocketAddr>,
-{
-    fn from(addr: T) -> Self {
-        Self::IpPort(IpDnsServer {
-            address: addr.into(),
-        })
-    }
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct IpDnsServer {
-    pub address: SocketAddr,
-}
-
 /// Represents a wireguard interface configuration.
 ///
 /// Note that the ips are /32 for ipv4 and /128 for ipv6.
@@ -191,10 +146,6 @@ pub struct Interface {
     pub ipv4: Ipv4Addr,
     /// Interface's Ipv6.
     pub ipv6: Ipv6Addr,
-    /// DNS that will be used to query for DNS that aren't within our resource list.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[serde(default)]
-    pub upstream_dns: Vec<DnsServer>, // TODO: Remove once portal with `upstream_do53` support has been deployed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[serde(default)]
     pub upstream_do53: Vec<UpstreamDo53>,
@@ -207,17 +158,7 @@ pub struct Interface {
 
 impl Interface {
     pub fn upstream_do53(&self) -> Vec<IpAddr> {
-        if !self.upstream_do53.is_empty() {
-            return self.upstream_do53.iter().map(|u| u.ip).collect();
-        }
-
-        // Fallback whilst the portal does not send `upstream_do53`.
-        self.upstream_dns
-            .iter()
-            .map(|u| match u {
-                DnsServer::IpPort(ip_dns_server) => ip_dns_server.address.ip(),
-            })
-            .collect()
+        self.upstream_do53.iter().map(|u| u.ip).collect()
     }
 
     pub fn upstream_doh(&self) -> Vec<DoHUrl> {
@@ -249,6 +190,19 @@ impl FlowLogsConfig {
     pub fn upload_enabled(&self) -> bool {
         self.upload_interval_secs > 0
     }
+}
+
+/// Where and how often to export OTLP metrics, sent by the portal in `init` and as `metrics_config`.
+#[derive(Debug, Deserialize, Clone)]
+pub struct MetricsConfig {
+    /// URL the metrics are POSTed to; `None` means exporting is off.
+    pub endpoint: Option<String>,
+    pub export_interval_secs: u64,
+    /// Authorizes the export; `None` means exporting is off.
+    pub token: Option<SecretString>,
+    /// Name patterns of the metrics the token allows, where `*` matches any run of characters.
+    #[serde(default)]
+    pub patterns: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]

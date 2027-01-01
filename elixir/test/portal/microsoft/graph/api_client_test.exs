@@ -19,6 +19,7 @@ defmodule Portal.Microsoft.Graph.APIClientTest do
   describe "get_access_token/2" do
     test "requests access token using client credentials flow" do
       test_pid = self()
+
       Req.Test.expect(APIClient, fn conn ->
         assert conn.method == "POST"
         assert String.ends_with?(conn.request_path, "/oauth2/v2.0/token")
@@ -50,6 +51,7 @@ defmodule Portal.Microsoft.Graph.APIClientTest do
 
     test "authenticates with a managed-identity assertion when no secret is set" do
       test_pid = self()
+
       Portal.Config.merge_env_override(:portal, APIClient,
         applications: [entra: [client_secret: nil]]
       )
@@ -67,7 +69,8 @@ defmodule Portal.Microsoft.Graph.APIClientTest do
         Req.Test.json(conn, %{"access_token" => "graph_token", "expires_in" => 3600})
       end)
 
-      assert {:ok, %Req.Response{status: 200}} = APIClient.get_access_token(:entra, @test_tenant_id)
+      assert {:ok, %Req.Response{status: 200}} =
+               APIClient.get_access_token(:entra, @test_tenant_id)
 
       assert_receive {:token_request, request_body}
       params = URI.decode_query(request_body)
@@ -691,7 +694,8 @@ defmodule Portal.Microsoft.Graph.APIClientTest do
         |> Req.Test.json(%{"error" => "Forbidden"})
       end)
 
-      assert {:ok, %Req.Response{status: 403}} = APIClient.test_directory_connection(@test_access_token)
+      assert {:ok, %Req.Response{status: 403}} =
+               APIClient.test_directory_connection(@test_access_token)
     end
 
     test "returns error when groups endpoint fails" do
@@ -707,7 +711,8 @@ defmodule Portal.Microsoft.Graph.APIClientTest do
         |> Req.Test.json(%{"error" => "Forbidden"})
       end)
 
-      assert {:ok, %Req.Response{status: 403}} = APIClient.test_directory_connection(@test_access_token)
+      assert {:ok, %Req.Response{status: 403}} =
+               APIClient.test_directory_connection(@test_access_token)
     end
   end
 

@@ -233,9 +233,11 @@ defmodule PortalAPI.MembershipController do
       end)
 
     case invalid do
-      [] -> {:ok, actor_ids |> Enum.reverse() |> Enum.uniq()}
-      invalid -> {:error, :unprocessable_entity,
-                  validation_errors: %{memberships: Enum.reverse(invalid)}}
+      [] ->
+        {:ok, actor_ids |> Enum.reverse() |> Enum.uniq()}
+
+      invalid ->
+        {:error, :unprocessable_entity, validation_errors: %{memberships: Enum.reverse(invalid)}}
     end
   end
 

@@ -54,7 +54,8 @@ defmodule Portal.Entra.AuthProvider do
     |> check_constraint(:tenant_ids, name: :tenant_ids_must_not_be_empty)
     |> exclusion_constraint(:tenant_ids,
       name: :entra_auth_providers_tenant_ids_excl,
-      message: "A tenant is already verified on another Entra authentication provider in this account."
+      message:
+        "A tenant is already verified on another Entra authentication provider in this account."
     )
     |> validate_sign_in_tenant_id()
     |> check_constraint(:sign_in_tenant_id,

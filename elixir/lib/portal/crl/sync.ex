@@ -100,8 +100,8 @@ defmodule Portal.Crl.Sync do
   defp delta_error(_delta), do: nil
 
   defp replace(endpoint, crl, delta) do
-    {:ok, {count, newly_revoked}} = Database.replace_revocations(endpoint, crl, delta)
-    notify_revoked(endpoint, newly_revoked)
+    {:ok, {count, newly_revoked, revoked}} = Database.replace_revocations(endpoint, crl, delta)
+    notify_revoked(endpoint, revoked)
 
     Logger.info(
       "Refreshed certificate revocation list",
@@ -154,31 +154,16 @@ defmodule Portal.Crl.Sync do
   # connect. A device already holding a session would keep it until then, which
   # for a long-lived tunnel can be days, so the sessions are cut here instead.
   #
-  # Only serials that were not already cached are acted on: a device revoked in
-  # an earlier run cannot have reconnected attested, so re-notifying it every
-  # hour would deliver to nobody.
-  #
-  # The certificate is named in the message rather than acted on here, because
-  # the device columns record the last certificate a device ever presented, not
-  # the one the current session is riding on. Only the channel knows that, so it
-  # is left to decide whether the revocation is about it.
-  defp notify_revoked(endpoint, newly_revoked) do
-    if MapSet.size(newly_revoked) > 0 do
-      Enum.each(Database.devices_with_serials(endpoint, newly_revoked), fn device ->
-        notify(device, endpoint.issuer)
-      end)
-    end
-  end
-
-  # Delivered on the device id, which is what the channel registers under. The
-  # token would work today but not once a certificate can authenticate a user on
-  # its own, and it is written by the batched session flush so it can lag a
-  # reconnect by seconds.
-  defp notify(device, issuer) do
-    Portal.PG.deliver(
-      device.id,
-      {:certificate_revoked, issuer, device.last_attested_cert_serial}
-    )
+  # Every listed serial is sent on every refresh, so a run that stopped after
+  # its commit still has its sessions cut by the next one. A serial with no
+  # session riding on it has no group members and costs a lookup.
+  defp notify_revoked(endpoint, revoked) do
+    Enum.each(revoked, fn serial ->
+      Portal.PG.deliver(
+        Portal.PG.certificate_key(endpoint.account_id, endpoint.issuer, serial),
+        {:certificate_revoked, endpoint.issuer, serial}
+      )
+    end)
   end
 
   # The addresses are alternates for the same list, so a transport failure moves
@@ -387,6 +372,10 @@ defmodule Portal.Crl.Sync do
 
     @remove_from_crl "removeFromCRL"
 
+    # Postgres binds at most 65535 parameters per statement and a large CA's
+    # list can hold far more serials than one insert of these rows can carry.
+    @insert_chunk_size div(65_535, length(Portal.CrlRevocation.__schema__(:fields)))
+
     def fetch_endpoint(account_id, issuer, distribution_point) do
       from(e in Portal.RevocationEndpoint,
         where: e.account_id == ^account_id,
@@ -400,6 +389,7 @@ defmodule Portal.Crl.Sync do
     def anchor_ders(account_id) do
       from(c in Portal.TrustAnchorCertificate,
         where: c.account_id == ^account_id,
+        where: not c.system,
         select: c.pem
       )
       |> Safe.unscoped()
@@ -408,9 +398,9 @@ defmodule Portal.Crl.Sync do
     end
 
     # The published list is the whole truth for its issuer as of its own
-    # publication, so the previous set is replaced rather than merged: a serial
-    # the CA drops stops being revoked, and one it adds starts. What the delta
-    # published since then is then applied on top.
+    # publication, so the cached set is made to match it: a serial the CA drops
+    # stops being revoked, and one it adds starts. What the delta published
+    # since then is applied on top first.
     def replace_revocations(endpoint, crl, delta) do
       now = DateTime.utc_now()
 
@@ -430,28 +420,43 @@ defmodule Portal.Crl.Sync do
         end)
 
       Safe.transact(fn ->
-        # Read before the replace so the rows this fetch adds can be told from
-        # the ones already cached. Everything is rewritten either way, so the
-        # difference is not recoverable afterwards.
-        already_revoked =
+        # Overlapping refreshes of one list would otherwise compare against rows
+        # the other is about to change.
+        endpoint
+        |> endpoint_query()
+        |> lock("FOR UPDATE")
+        |> Safe.unscoped()
+        |> Safe.one()
+
+        cached =
           endpoint
           |> partition_query()
-          |> select([r], r.serial)
+          |> select([r], {r.serial, {r.revoked_at, r.reason}})
           |> Safe.unscoped()
           |> Safe.all()
-          |> MapSet.new()
+          |> Map.new()
 
-        newly_revoked =
-          rows
-          |> MapSet.new(& &1.serial)
-          |> MapSet.difference(already_revoked)
+        already_revoked = MapSet.new(cached, fn {serial, _entry} -> serial end)
+        revoked = MapSet.new(rows, & &1.serial)
+        newly_revoked = MapSet.difference(revoked, already_revoked)
+        no_longer_revoked = already_revoked |> MapSet.difference(revoked) |> MapSet.to_list()
 
         endpoint
         |> partition_query()
+        |> where([r], r.serial in ^no_longer_revoked)
         |> Safe.unscoped()
         |> Safe.delete_all()
 
-        Safe.unscoped() |> Safe.insert_all(Portal.CrlRevocation, rows)
+        rows
+        |> Enum.reject(&(Map.get(cached, &1.serial) == {&1.revoked_at, &1.reason}))
+        |> Enum.chunk_every(@insert_chunk_size)
+        |> Enum.each(fn chunk ->
+          Safe.unscoped()
+          |> Safe.insert_all(Portal.CrlRevocation, chunk,
+            conflict_target: [:account_id, :issuer, :serial, :distribution_point],
+            on_conflict: {:replace, [:revoked_at, :reason]}
+          )
+        end)
 
         endpoint
         |> endpoint_query()
@@ -462,21 +467,8 @@ defmodule Portal.Crl.Sync do
               delta_fields(delta, now) ++ Failure.success_fields(:crl)
         )
 
-        {:ok, {length(rows), newly_revoked}}
+        {:ok, {length(rows), newly_revoked, revoked}}
       end)
-    end
-
-    # Matched on the issuer as well as the serial: a serial only identifies a
-    # certificate together with whoever issued it, so a device holding the same
-    # serial from a different CA is a different certificate entirely.
-    def devices_with_serials(endpoint, serials) do
-      from(d in Portal.Device,
-        where: d.account_id == ^endpoint.account_id,
-        where: d.last_attested_cert_issuer == ^endpoint.issuer,
-        where: d.last_attested_cert_serial in ^MapSet.to_list(serials)
-      )
-      |> Safe.unscoped()
-      |> Safe.all()
     end
 
     # Only the delta fields move: the cached list itself is still the one we

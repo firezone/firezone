@@ -10,7 +10,7 @@ defmodule PortalWeb.Cookie.EmailOTP do
           actor_id: Ecto.UUID.t(),
           passcode_id: Ecto.UUID.t(),
           email: String.t(),
-          context_type: :portal | :oauth | :gui_client | :headless_client
+          context_type: :portal | :oauth | :reauth | :gui_client | :headless_client
         }
 
   @cookie_key "email_otp"
@@ -66,7 +66,7 @@ defmodule PortalWeb.Cookie.EmailOTP do
   defp from_binary(binary) when is_binary(binary) do
     case :erlang.binary_to_term(binary, [:safe]) do
       {actor_id, passcode_id, email, context_type}
-      when context_type in [:portal, :oauth, :gui_client, :headless_client] ->
+      when context_type in [:portal, :oauth, :reauth, :gui_client, :headless_client] ->
         %__MODULE__{
           actor_id: Ecto.UUID.load!(actor_id),
           passcode_id: Ecto.UUID.load!(passcode_id),

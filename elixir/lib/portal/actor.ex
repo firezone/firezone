@@ -70,9 +70,19 @@ defmodule Portal.Actor do
 
   def email_meaningfully_changed?(%Ecto.Changeset{} = changeset) do
     case fetch_change(changeset, :email) do
-      {:ok, new_email} -> normalize_for_compare(new_email) != normalize_for_compare(changeset.data.email)
-      :error -> false
+      {:ok, new_email} ->
+        normalize_for_compare(new_email) != normalize_for_compare(changeset.data.email)
+
+      :error ->
+        false
     end
+  end
+
+  @doc "True when the change lets someone sign in as the actor in a new way."
+  @spec sign_in_widened?(Ecto.Changeset.t()) :: boolean()
+  def sign_in_widened?(%Ecto.Changeset{} = changeset) do
+    email_meaningfully_changed?(changeset) or
+      get_change(changeset, :allow_email_otp_sign_in) == true
   end
 
   defp validate_type_transition(changeset) do
@@ -103,7 +113,9 @@ defmodule Portal.Actor do
 
   # Only the portal creates a legacy Gateway actor, by building the struct, so
   # no cast can produce one and nothing may change one once stored.
-  defp validate_legacy_gateway(%Ecto.Changeset{data: %__MODULE__{type: :legacy_gateway}} = changeset) do
+  defp validate_legacy_gateway(
+         %Ecto.Changeset{data: %__MODULE__{type: :legacy_gateway}} = changeset
+       ) do
     if changeset.data.__meta__.state == :loaded and changeset.changes != %{} do
       add_error(changeset, :type, "legacy Gateway actors cannot be changed")
     else

@@ -92,6 +92,7 @@ defmodule Portal.Analytics.PostHogTest do
     assert_receive {:posthog_request, conn, body}
     assert conn.host == "posthog.test"
     assert conn.request_path == "/batch/"
+
     assert body == %{
              "api_key" => "phc_test",
              "batch" => [
@@ -149,7 +150,8 @@ defmodule Portal.Analytics.PostHogTest do
 
       assert :ok = PostHog.capture("Portal Attribution Received", "anonymous-id", %{})
 
-      assert_receive {:posthog_body, %{"properties" => %{"web_external_url" => "https://app.example.com"}}}
+      assert_receive {:posthog_body,
+                      %{"properties" => %{"web_external_url" => "https://app.example.com"}}}
     end
 
     test "is added to every batched event" do

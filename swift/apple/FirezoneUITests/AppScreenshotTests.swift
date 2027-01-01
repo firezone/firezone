@@ -53,6 +53,22 @@
       }
     }
 
+    /// The setup screen once the system extension is enabled, before and after asking for
+    /// notifications. The scenario leaves the prompt unanswered.
+    func testGrantNotifications() throws {
+      for appearance in Appearance.allCases {
+        let app = launchApp(scenario: "grant-notifications", appearance: appearance, window: "main")
+        defer { app.terminate() }
+
+        let window = try onlyWindow(of: app)
+        capture(window, as: "grant-notifications", in: appearance)
+
+        window.buttons["Continue"].click()
+        XCTAssertTrue(window.images["Skipped"].waitForExistence(timeout: 10))
+        capture(window, as: "grant-notifications-skipped", in: appearance)
+      }
+    }
+
     /// macOS draws the signed-out screen as `FirstTimeView`, so the images keep
     /// that name while the scenario keeps the state's.
     func testFirstTime() throws {
@@ -142,7 +158,9 @@
         let app = launchApp(scenario: "welcome", appearance: appearance, window: "about")
         defer { app.terminate() }
 
-        capture(try aboutPanel(of: app), as: "about", in: appearance)
+        let panel = try aboutPanel(of: app)
+        try waitForIcon(in: panel)
+        capture(panel, as: "about", in: appearance)
       }
     }
 
@@ -423,6 +441,44 @@
       print("No About panel appeared; the app presents:\n\(app.debugDescription)")
 
       throw AppScreenshotError.windowDidNotAppear
+    }
+
+    /// Waits until the panel draws the app icon, which macOS loads after the panel appears
+    /// and stands in for with a blank square until then.
+    private func waitForIcon(in panel: XCUIElement) throws {
+      let icon = panel.images.firstMatch
+      let deadline = Date().addingTimeInterval(10)
+
+      while Date() < deadline {
+        if icon.exists, hasColor(icon.screenshot().pngRepresentation) { return }
+
+        Thread.sleep(forTimeInterval: 0.5)
+      }
+
+      print("The About panel never drew its icon; it presents:\n\(panel.debugDescription)")
+
+      throw AppScreenshotError.windowDidNotAppear
+    }
+
+    /// Whether any pixel of a PNG is saturated, which the blank placeholder's are not.
+    private func hasColor(_ image: Data) -> Bool {
+      guard let bitmap = NSBitmapImageRep(data: image) else { return false }
+
+      for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+        for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
+          guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else {
+            continue
+          }
+
+          let red = pixel.redComponent
+          let green = pixel.greenComponent
+          let blue = pixel.blueComponent
+
+          if max(red, green, blue) - min(red, green, blue) > 0.3 { return true }
+        }
+      }
+
+      return false
     }
 
     /// Opens the tab named `label` and waits for `anchor`, which only its own

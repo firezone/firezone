@@ -47,9 +47,7 @@ defmodule Portal.Iru.ErrorHandlerTest do
 
   test "disables the provider once a transient error has lasted a day" do
     provider =
-      iru_posture_provider_fixture(
-        errored_at: DateTime.utc_now() |> DateTime.add(-25, :hour)
-      )
+      iru_posture_provider_fixture(errored_at: DateTime.utc_now() |> DateTime.add(-25, :hour))
 
     ErrorHandler.handle(sync_error(%Req.TransportError{reason: :timeout}), provider.id)
 

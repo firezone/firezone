@@ -405,7 +405,12 @@ defmodule PortalWeb.OAuthControllerTest do
   end
 
   describe "GET /oauth/authorize with several recent accounts" do
-    test "lists them to choose between", %{conn: conn, account: account, actor: actor, client: client} do
+    test "lists them to choose between", %{
+      conn: conn,
+      account: account,
+      actor: actor,
+      client: client
+    } do
       other = Portal.AccountFixtures.account_fixture()
       params = authorize_params(client)
 
@@ -685,6 +690,7 @@ defmodule PortalWeb.OAuthControllerTest do
         |> get(~p"/#{account}/oauth/authorize?#{params}")
 
       assert location = redirected_to(conn, 302)
+
       assert %{"error" => "invalid_request", "state" => "opaque-state", "iss" => iss} =
                location |> URI.parse() |> Map.get(:query) |> URI.decode_query()
 
@@ -718,7 +724,9 @@ defmodule PortalWeb.OAuthControllerTest do
 
       assert conn |> get(~p"/oauth/authorize?#{params}") |> html_response(200) =~ "Consent App"
 
-      flow = get(conn, ~p"/oauth/authorize?#{Map.put(params, "account_id_or_slug", account.slug)}")
+      flow =
+        get(conn, ~p"/oauth/authorize?#{Map.put(params, "account_id_or_slug", account.slug)}")
+
       flow = get(flow, redirected_to(flow, 302))
 
       assert flow |> get(redirected_to(flow, 302)) |> html_response(200) =~ "Consent App"
@@ -734,7 +742,7 @@ defmodule PortalWeb.OAuthControllerTest do
       assert client.logo_data == png
     end
 
-    test "records the address the metadata document was served from", %{
+    test "records the checked address the metadata document was served from", %{
       conn: conn,
       account: account,
       actor: actor
@@ -754,7 +762,7 @@ defmodule PortalWeb.OAuthControllerTest do
       |> get(~p"/#{account}/oauth/authorize?#{authorize_params(%{client_id: client_id})}")
 
       client = Portal.Repo.get_by!(Portal.OAuthClient, client_id: client_id)
-      assert %Postgrex.INET{address: {127, 0, 0, 1}} in client.resolved_ips
+      assert client.resolved_ips == [%Postgrex.INET{address: {8, 8, 8, 8}}]
     end
 
     test "refreshes where the document was served from when it is fetched again", %{
@@ -784,8 +792,7 @@ defmodule PortalWeb.OAuthControllerTest do
       |> get(~p"/#{account}/oauth/authorize?#{authorize_params(%{client_id: client_id})}")
 
       client = Portal.Repo.get_by!(Portal.OAuthClient, client_id: client_id)
-      assert %Postgrex.INET{address: {127, 0, 0, 1}} in client.resolved_ips
-      refute %Postgrex.INET{address: {203, 0, 113, 9}} in client.resolved_ips
+      assert client.resolved_ips == [%Postgrex.INET{address: {8, 8, 8, 8}}]
       assert client.resolved_ip_location_city != "Nowhere"
     end
 
@@ -1168,7 +1175,11 @@ defmodule PortalWeb.OAuthControllerTest do
   end
 
   describe "POST /oauth/revoke" do
-    test "always answers 200, whatever it is handed", %{conn: conn, account: account, actor: actor} do
+    test "always answers 200, whatever it is handed", %{
+      conn: conn,
+      account: account,
+      actor: actor
+    } do
       {_token, access, _refresh} = oauth_token_fixture(account: account, actor: actor)
 
       assert conn |> post(~p"/oauth/revoke", %{"token" => access}) |> response(200) == ""

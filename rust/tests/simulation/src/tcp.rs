@@ -1,11 +1,11 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     net::SocketAddr,
-    time::Instant,
 };
 
 use anyhow::{Context, Result};
 use ip_packet::{IpPacket, Layer4Protocol};
+use jiff::Timestamp;
 use l3_tcp::Socket;
 
 use crate::{os::SimulatedOs, probe::ProbeId};
@@ -19,7 +19,7 @@ pub struct Client {
     interface: l3_tcp::Interface,
     os: SimulatedOs,
 
-    created_at: Instant,
+    created_at: Timestamp,
 }
 
 /// What answers a connect or write probe.
@@ -54,11 +54,11 @@ pub struct Server {
     device: l3_tcp::InMemoryDevice,
     interface: l3_tcp::Interface,
 
-    created_at: Instant,
+    created_at: Timestamp,
 }
 
 impl Client {
-    pub fn new(now: Instant, os: SimulatedOs) -> Self {
+    pub fn new(now: Timestamp, os: SimulatedOs) -> Self {
         let mut device = l3_tcp::InMemoryDevice::default();
         let interface = l3_tcp::create_interface(&mut device);
 
@@ -196,7 +196,7 @@ impl Client {
         self.device.receive(packet);
     }
 
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         let now = l3_tcp::now(self.created_at, now);
 
         let _result = self
@@ -354,7 +354,7 @@ impl Probe {
 }
 
 impl Server {
-    pub fn new(now: Instant) -> Self {
+    pub fn new(now: Timestamp) -> Self {
         let mut device = l3_tcp::InMemoryDevice::default();
         let interface = l3_tcp::create_interface(&mut device);
 
@@ -396,7 +396,7 @@ impl Server {
     }
 
     /// Echoes everything a connection receives back to its remote.
-    pub fn handle_timeout(&mut self, now: Instant) {
+    pub fn handle_timeout(&mut self, now: Timestamp) {
         let now = l3_tcp::now(self.created_at, now);
 
         let _result = self

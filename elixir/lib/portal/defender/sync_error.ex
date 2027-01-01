@@ -11,8 +11,7 @@ defmodule Portal.Defender.SyncError do
       provider_id: provider_id,
       step: step,
       error: error,
-      message:
-        "Defender sync failed for provider #{provider_id} at #{step}: #{inspect(error)}"
+      message: "Defender sync failed for provider #{provider_id} at #{step}: #{inspect(error)}"
     }
   end
 end

@@ -7,7 +7,18 @@ defmodule PortalWeb.Unsubscribe do
     outdated_gateways: "Gateway upgrade available",
     seat_limit_warnings: "Seat limit warnings",
     product_announcements: "Product announcements",
-    product_feedback_requests: "Product feedback requests"
+    product_feedback_requests: "Product feedback requests",
+    trust_anchors: "Trust anchor changes",
+    auth_providers: "Authentication provider changes",
+    directories: "Directory changes",
+    account_slug: "Account slug changes",
+    dns_settings: "DNS settings changes",
+    api_tokens: "API token changes",
+    service_account_tokens: "New service account tokens",
+    gateway_tokens: "New Gateway tokens",
+    policies: "Policy changes",
+    admins: "New admins",
+    admin_sign_in: "Admin sign-in changes"
   }
 
   # Mail scanners fetch links in emails without running scripts, so the email
@@ -40,8 +51,7 @@ defmodule PortalWeb.Unsubscribe do
     <Core.result_page success title="Notifications turned off">
       <p class="mt-2 text-base text-subtle">
         You will no longer get <span class="font-semibold text-heading">{@label}</span>
-        emails for the <span class="font-semibold text-heading">{@account.name}</span>
-        account.
+        emails for the <span class="font-semibold text-heading">{@account.name}</span> account.
       </p>
       <.notification_settings_link account={@account} />
     </Core.result_page>

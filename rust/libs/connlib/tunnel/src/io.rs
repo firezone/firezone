@@ -183,9 +183,13 @@ impl<'a, 'cx> PollState<'a, 'cx> {
     }
 
     fn poll_dns_responses(&mut self) {
-        self.io
+        if let Err(e) = self
+            .io
             .resolver
-            .poll_responses(self.cx, &mut self.input.dns_responses);
+            .poll_responses(self.cx, &mut self.input.dns_responses)
+        {
+            self.input.error.push(e);
+        }
     }
 
     fn into_input(self) -> Poll<Input> {
@@ -335,6 +339,14 @@ impl Io {
         self.resolver.send_control(ResolverControl::Reset);
     }
 
+    /// Like [`Io::reset`] but binds the UDP sockets to a new port that the OS picks.
+    pub fn reset_on_new_port(&mut self) {
+        self.tcp_socket_factory.reset();
+        self.udp_socket_factory.reset();
+        self.sockets.rebind_to_new_port();
+        self.resolver.send_control(ResolverControl::Reset);
+    }
+
     /// Creates the jobs that encrypt encapsulated packets off the main thread.
     ///
     /// Their datagrams go to the UDP sockets when dropped. Create them only for the packets
@@ -362,12 +374,13 @@ impl Io {
         &mut self,
         to: SocketAddr,
         from: SocketAddr,
+        max_len: dns_types::MaxUdpResponseLen,
         message: dns_types::Response,
     ) -> io::Result<()> {
         self.udp_dns_server
             .get_mut(&from)
             .ok_or(io::Error::other("No DNS server"))?
-            .send_response(to, message)
+            .send_response(to, max_len, message)
     }
 
     pub(crate) fn send_tcp_dns_response(

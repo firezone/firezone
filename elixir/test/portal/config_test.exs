@@ -242,17 +242,21 @@ defmodule Portal.ConfigTest do
     end
 
     test "returns the configured OTLP metrics endpoint" do
-      endpoint = "https://otlp.example.com/v1/metrics"
-
       assert env_var_to_config!(Portal.Config.Definitions, :otlp_metrics_endpoint, %{}) == nil
 
-      assert env_var_to_config!(Portal.Config.Definitions, :otlp_metrics_endpoint, %{
-               "OTLP_METRICS_ENDPOINT" => endpoint
-             }) == endpoint
+      for endpoint <- ["https://otlp.example.com/v1/metrics", "http://10.0.0.5:4318/v1/metrics"] do
+        assert env_var_to_config!(Portal.Config.Definitions, :otlp_metrics_endpoint, %{
+                 "OTLP_METRICS_ENDPOINT" => endpoint
+               }) == endpoint
+      end
     end
 
-    test "rejects an OTLP metrics endpoint that is not a full HTTPS URL" do
-      for endpoint <- ["http://otlp.example.com/v1/metrics", "https:///v1/metrics", "otlp.example.com"] do
+    test "rejects an OTLP metrics endpoint that is not a full HTTP(S) URL" do
+      for endpoint <- [
+            "ftp://otlp.example.com/v1/metrics",
+            "https:///v1/metrics",
+            "otlp.example.com"
+          ] do
         assert_raise RuntimeError, ~r/OTLP_METRICS_ENDPOINT/, fn ->
           env_var_to_config!(Portal.Config.Definitions, :otlp_metrics_endpoint, %{
             "OTLP_METRICS_ENDPOINT" => endpoint
@@ -261,16 +265,16 @@ defmodule Portal.ConfigTest do
       end
     end
 
-    test "returns the configured OTLP traces endpoint and rejects a non-HTTPS one" do
-      endpoint = "https://otlp.example.com/v1/traces"
-
-      assert env_var_to_config!(Portal.Config.Definitions, :otlp_traces_endpoint, %{
-               "OTLP_TRACES_ENDPOINT" => endpoint
-             }) == endpoint
+    test "returns the configured OTLP traces endpoint and rejects a non-HTTP(S) one" do
+      for endpoint <- ["https://otlp.example.com/v1/traces", "http://10.0.0.5:4318/v1/traces"] do
+        assert env_var_to_config!(Portal.Config.Definitions, :otlp_traces_endpoint, %{
+                 "OTLP_TRACES_ENDPOINT" => endpoint
+               }) == endpoint
+      end
 
       assert_raise RuntimeError, ~r/OTLP_TRACES_ENDPOINT/, fn ->
         env_var_to_config!(Portal.Config.Definitions, :otlp_traces_endpoint, %{
-          "OTLP_TRACES_ENDPOINT" => "http://otlp.example.com/v1/traces"
+          "OTLP_TRACES_ENDPOINT" => "ftp://otlp.example.com/v1/traces"
         })
       end
     end
@@ -463,7 +467,7 @@ defmodule Portal.ConfigTest do
     end
   end
 
-  describe "load_azure_settings!/2" do
+  describe "load_azure_settings!/3" do
     @tag :tmp_dir
     test "boots from the cache when the store cannot be read", %{tmp_dir: tmp_dir} do
       path = Path.join(tmp_dir, "settings.json")
@@ -483,6 +487,35 @@ defmodule Portal.ConfigTest do
       assert_raise RuntimeError, "HTTP 503", fn ->
         Portal.Config.load_azure_settings!(fn -> raise "HTTP 503" end, path)
       end
+    end
+
+    @tag :tmp_dir
+    test "prefers the cache to the standby Key Vault", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "settings.json")
+      cached = %{"LOG_LEVEL" => %{value: "info", mode: :boot}}
+      Portal.Config.Azure.write_cache!(path, cached)
+
+      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        assert Portal.Config.load_azure_settings!(
+                 fn -> raise "HTTP 503" end,
+                 path,
+                 fn -> flunk("read the standby Key Vault") end
+               ) == cached
+      end)
+    end
+
+    @tag :tmp_dir
+    test "boots from the standby Key Vault when there is no cache", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "settings.json")
+      standby = %{"LOG_LEVEL" => %{value: "info", mode: :boot}}
+
+      assert ExUnit.CaptureIO.capture_io(:stderr, fn ->
+               assert Portal.Config.load_azure_settings!(
+                        fn -> raise "HTTP 503" end,
+                        path,
+                        fn -> standby end
+                      ) == standby
+             end) =~ "booting from the standby Key Vault"
     end
 
     test "uses the store when it can be read" do

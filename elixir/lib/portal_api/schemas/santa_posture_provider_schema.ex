@@ -6,8 +6,7 @@ defmodule PortalAPI.Schemas.SantaPostureProvider do
     alias OpenApiSpex.Schema
 
     @derive {PortalAPI.JSON.Encoder,
-             for: Portal.Santa.PostureProvider,
-             internal: [:error_email_count]}
+             for: Portal.Santa.PostureProvider, internal: [:error_email_count]}
     OpenApiSpex.schema(%{
       title: "SantaPostureProvider",
       description: "Santa posture provider backed by North Pole Security Workshop",
@@ -44,8 +43,8 @@ defmodule PortalAPI.Schemas.SantaPostureProvider do
       ]
     })
 
-    def map(%Portal.Santa.PostureProvider{posture_provider: %{name: name}}, _map), do: %{type: "santa", name: name}
-
+    def map(%Portal.Santa.PostureProvider{posture_provider: %{name: name}}, _map),
+      do: %{type: "santa", name: name}
   end
 
   defmodule UpdateRequest do

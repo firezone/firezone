@@ -82,7 +82,8 @@ defmodule PortalAPI.Schemas.Policy do
                          "| `#{provider}.#{field}` | #{type} | #{platforms} |"
                        end)
 
-                     "### #{provider} fields\n\n| Field | Type | Platforms |\n| --- | --- | --- |\n" <> rows
+                     "### #{provider} fields\n\n| Field | Type | Platforms |\n| --- | --- | --- |\n" <>
+                       rows
                    end)
 
     @grammar """
@@ -124,7 +125,9 @@ defmodule PortalAPI.Schemas.Policy do
     * JSON attributes: `is_empty`, `is_not_empty`.
 
     The value `@latest` on `firezone.last_seen_version` stands for the newest
-    Client release for the device's platform.
+    Client release for the device's platform. `@latest-Nd`, with N from 0 to
+    90, stands for the newest one published at least N days ago, so devices
+    have N days to update after a release: `@latest-7d` allows a week.
 
     `enum_string` uses the string operators; `integer` and `float` use the
     numeric operators. `string_array` values use a single string for `contains`
@@ -177,12 +180,25 @@ defmodule PortalAPI.Schemas.Policy do
       example: %{
         "and" => [
           %{"field" => "intune.enrolled", "op" => "is", "value" => true},
-          %{"field" => "intune.compliance_state", "op" => "is", "value" => "compliant", "rows" => "all"},
+          %{
+            "field" => "intune.compliance_state",
+            "op" => "is",
+            "value" => "compliant",
+            "rows" => "all"
+          },
           %{"field" => "intune.last_sync_at", "op" => "within_last", "value" => "PT24H"},
-          %{"or" => [
-            %{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest"},
-            %{"not" => %{"field" => "firezone.hostname", "op" => "starts_with", "value" => "test-"}}
-          ]}
+          %{
+            "or" => [
+              %{"field" => "firezone.last_seen_version", "op" => "gte", "value" => "@latest-7d"},
+              %{
+                "not" => %{
+                  "field" => "firezone.hostname",
+                  "op" => "starts_with",
+                  "value" => "test-"
+                }
+              }
+            ]
+          }
         ]
       },
       oneOf: [Policy.PostureAnd, Policy.PostureOr, Policy.PostureNot, Policy.PostureLeaf]
@@ -225,14 +241,30 @@ defmodule PortalAPI.Schemas.Policy do
               "Defaults to true. Always false for Internet Resource policies.",
           default: true
         },
+        device_trust: %Schema{
+          example: "off",
+          type: :string,
+          enum: ["off", "any", "selected"],
+          description:
+            "The certificate the Client must present on its current connection. `off` asks for " <>
+              "none. `any` asks for one from Firezone or from any of the account's trust anchors. " <>
+              "`selected` asks for one that chains to a trust anchor in `trust_anchor_ids`.",
+          default: "off"
+        },
+        trust_anchor_ids: %Schema{
+          type: :array,
+          items: %Schema{type: :string, format: :uuid},
+          description:
+            "The trust anchors whose certificates `selected` accepts. Required when " <>
+              "`device_trust` is `selected`, and cleared for any other value."
+        },
         require_attestation: %Schema{
+          deprecated: true,
           example: false,
           type: :boolean,
           description:
-            "Whether the Client must present a valid X.509 certificate from one of the account's " <>
-              "trust anchors on its current connection. Device posture checks then match only on " <>
-              "the identifiers that certificate proves. Defaults to false. Setting it to true " <>
-              "returns 422 when the account has no trust anchors.",
+            "Deprecated: use `device_trust`. `true` is `selected` with every trust anchor of the " <>
+              "account, and `false` is `off`. Ignored when `device_trust` is also given.",
           default: false
         },
         is_disabled: %Schema{
@@ -296,12 +328,27 @@ defmodule PortalAPI.Schemas.Policy do
             "Whether flow logs are reported for connections authorized by this Policy. " <>
               "Always false for Internet Resource policies."
         },
+        device_trust: %Schema{
+          type: :string,
+          enum: ["off", "any", "selected"],
+          description:
+            "The certificate the Client must present on its current connection. `off` asks for " <>
+              "none. `any` asks for one from Firezone or from any of the account's trust anchors. " <>
+              "`selected` asks for one that chains to a trust anchor in `trust_anchor_ids`."
+        },
+        trust_anchor_ids: %Schema{
+          type: :array,
+          items: %Schema{type: :string, format: :uuid},
+          description:
+            "The trust anchors whose certificates `selected` accepts. Required when " <>
+              "`device_trust` is `selected`, and cleared for any other value."
+        },
         require_attestation: %Schema{
+          deprecated: true,
           type: :boolean,
           description:
-            "Whether the Client must present a valid X.509 certificate from one of the account's " <>
-              "trust anchors on its current connection. Setting it to true returns 422 when the " <>
-              "account has no trust anchors."
+            "Deprecated: use `device_trust`. `true` is `selected` with every trust anchor of the " <>
+              "account, and `false` is `off`. Ignored when `device_trust` is also given."
         },
         is_disabled: %Schema{
           example: false,
@@ -384,11 +431,23 @@ defmodule PortalAPI.Schemas.Policy do
           type: :boolean,
           description: "Whether flow logs are reported for connections authorized by this Policy"
         },
+        device_trust: %Schema{
+          example: "off",
+          type: :string,
+          enum: ["off", "any", "selected"],
+          description: "The certificate the Client must present on its current connection"
+        },
+        trust_anchor_ids: %Schema{
+          example: [],
+          type: :array,
+          items: %Schema{type: :string, format: :uuid},
+          description: "The trust anchors whose certificates `selected` accepts"
+        },
         require_attestation: %Schema{
+          deprecated: true,
           example: false,
           type: :boolean,
-          description:
-            "Whether the Client must present a valid X.509 certificate from one of the account's trust anchors"
+          description: "Deprecated: use `device_trust`. True when `device_trust` is `selected`."
         },
         is_disabled: %Schema{
           example: false,
@@ -427,6 +486,8 @@ defmodule PortalAPI.Schemas.Policy do
         :id,
         :is_disabled,
         :postures,
+        :device_trust,
+        :trust_anchor_ids,
         :require_attestation,
         :resource_id
       ]

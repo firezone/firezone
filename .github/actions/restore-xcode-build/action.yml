@@ -29,11 +29,13 @@ runs:
       id: key
       shell: bash
       # Build products are not portable across platforms, architectures or Xcode
-      # versions, so the prefix the fallback stops at pins all three.
+      # versions, so the prefix the fallback stops at pins all three. It also pins
+      # the resolved packages: Xcode reuses the Swift modules it precompiled from a
+      # binary dependency's interface even after the dependency changed.
       run: |
         : "${XCODE_VERSION:?the calling job must pin the Xcode version}"
 
-        prefix="v2-xcode-build-${{ inputs.key }}-${{ runner.arch }}-${XCODE_VERSION}-"
+        prefix="v2-xcode-build-${{ inputs.key }}-${{ runner.arch }}-${XCODE_VERSION}-${{ hashFiles('swift/apple/**/Package.resolved') }}-"
 
         echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
         echo "value=${prefix}${{ hashFiles('swift/apple/**', '!swift/apple/screenshots/**') }}" >> "$GITHUB_OUTPUT"
@@ -45,7 +47,7 @@ runs:
     # afresh otherwise, and sources dated afresh rebuild every package target.
     - name: Restore the build products
       id: restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@v6.1.0
       with:
         path: |
           ${{ inputs.path }}/Build

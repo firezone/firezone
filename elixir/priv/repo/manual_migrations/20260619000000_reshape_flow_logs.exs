@@ -175,7 +175,7 @@ defmodule Portal.Repo.Migrations.ReshapeFlowLogs do
           :role,
           :protocol,
           :inner_src_ip,
-          :inner_src_port,
+          :inner_src_port
         ],
         name: :flow_logs_flow_identity
       )
@@ -196,7 +196,7 @@ defmodule Portal.Repo.Migrations.ReshapeFlowLogs do
           :role,
           :protocol,
           :inner_src_ip,
-          :inner_src_port,
+          :inner_src_port
         ],
         name: :flow_logs_flow_identity
       )

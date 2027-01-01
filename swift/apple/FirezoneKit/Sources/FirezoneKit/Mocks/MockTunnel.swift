@@ -181,7 +181,7 @@
 
     static func mock(
       scenario: MockScenario = .connected,
-      configuration: Configuration = .shared,
+      configuration: Configuration = Configuration(),
       logDirectory: URL? = nil
     ) -> Store {
       // swiftlint:disable:next no_userdefaults_standard - DI entry point
@@ -221,7 +221,8 @@
           updateChecker: MockUpdateChecker(),
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
-          logDirectory: logDirectory
+          logDirectory: logDirectory,
+          tokenLocation: session.tokenLocation
         )
       #else
         return Store(
@@ -229,7 +230,8 @@
           sessionNotification: MockSessionNotification(decision: scenario.notifications.status),
           tunnelManagerFactory: tunnelManagerFactory,
           x509CertificateSource: scenario.clientCertificate.source,
-          logDirectory: logDirectory
+          logDirectory: logDirectory,
+          tokenLocation: session.tokenLocation
         )
       #endif
     }
@@ -439,6 +441,7 @@
 
     var signInHandler: () async -> Void = {}
     private(set) var shown: [Shown] = []
+    private(set) var askedForPermission = false
 
     private let decision: UNAuthorizationStatus
 
@@ -446,7 +449,11 @@
       self.decision = decision
     }
 
-    func askUserForNotificationPermissions() async throws -> UNAuthorizationStatus { decision }
+    func askUserForNotificationPermissions() async throws -> UNAuthorizationStatus {
+      askedForPermission = true
+      return decision
+    }
+
     func loadAuthorizationStatus() async -> UNAuthorizationStatus { decision }
 
     func showResourceNotification(title: String, body: String) async {

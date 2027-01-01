@@ -19,6 +19,7 @@ defmodule Portal.Endpoint do
   @ssl_opts Plug.SSL.init([])
 
   plug Portal.Health
+  plug :close_when_draining
   plug :apply_forwarded_headers
   plug :redirect_to_https
   # Runs before dispatch so it also covers the WebSocket routes, which the
@@ -44,6 +45,20 @@ defmodule Portal.Endpoint do
     end
   end
 
+  # A client keeps sending requests on an open HTTP/1.1 connection, which stays
+  # on this node after the load balancer or the host moves new connections away.
+  # While draining, close each connection after its response, so the client's
+  # next request opens a new connection to a node that stays up. HTTP/2 does not
+  # allow this header, and a WebSocket upgrade must keep its connection.
+  def close_when_draining(%Plug.Conn{} = conn, _opts) do
+    if Plug.Conn.get_http_protocol(conn) == :"HTTP/1.1" and not websocket_upgrade?(conn) and
+         Portal.Health.draining?() do
+      Plug.Conn.put_resp_header(conn, "connection", "close")
+    else
+      conn
+    end
+  end
+
   # Without a TLS listener something in front terminates TLS, and redirecting
   # would send the request back to it in a loop.
   def redirect_to_https(%Plug.Conn{} = conn, _opts) do
@@ -61,7 +76,7 @@ defmodule Portal.Endpoint do
     mtls_origin = configured_origin(:mtls_external_url)
 
     cond do
-      origin == mtls_origin and not websocket_upgrade?(conn) ->
+      origin == mtls_origin and not (websocket_upgrade?(conn) or certificate_request?(conn)) ->
         conn
         |> Plug.Conn.send_resp(:not_found, "Not Found")
         |> Plug.Conn.halt()
@@ -102,11 +117,33 @@ defmodule Portal.Endpoint do
     |> Enum.map(&to_string/1)
   end
 
-  defp forward(conn, endpoint) do
-    conn
-    |> endpoint.call(endpoint.init([]))
-    |> Plug.Conn.halt()
+  @doc false
+  # A connection opened before shutdown can still send a request after the
+  # endpoint behind it stops.
+  def forward(%Plug.Conn{} = conn, endpoint) do
+    if Process.whereis(endpoint) do
+      conn
+      |> endpoint.call(endpoint.init([]))
+      |> Plug.Conn.halt()
+    else
+      conn
+      |> close_http1()
+      |> Plug.Conn.send_resp(:service_unavailable, "Service Unavailable")
+      |> Plug.Conn.halt()
+    end
   end
+
+  defp close_http1(conn) do
+    if Plug.Conn.get_http_protocol(conn) == :"HTTP/1.1" do
+      Plug.Conn.put_resp_header(conn, "connection", "close")
+    else
+      conn
+    end
+  end
+
+  # A device asks for its certificate on the mutual-TLS host to link it to its MDM certificate.
+  defp certificate_request?(conn),
+    do: conn.method == "POST" and conn.request_path == "/device/certificate"
 
   defp websocket_upgrade?(conn) do
     Plug.Conn.get_req_header(conn, "upgrade")

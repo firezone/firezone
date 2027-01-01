@@ -27,7 +27,8 @@ defmodule Portal.Avatars do
 
   def max_bytes, do: @max_bytes
 
-  def list_identities(account_id, directory_id), do: Database.list_identities(account_id, directory_id)
+  def list_identities(account_id, directory_id),
+    do: Database.list_identities(account_id, directory_id)
 
   @doc """
   Brings the directory photos of `identities` up to date.
@@ -44,7 +45,9 @@ defmodule Portal.Avatars do
   def reconcile(identities, etags, fetch) when is_function(fetch, 1) do
     {removed, updated} =
       identities
-      |> Enum.filter(&(Map.has_key?(etags, &1.idp_id) and directory_photo_changed?(&1, etags[&1.idp_id])))
+      |> Enum.filter(
+        &(Map.has_key?(etags, &1.idp_id) and directory_photo_changed?(&1, etags[&1.idp_id]))
+      )
       |> Enum.split_with(&is_nil(etags[&1.idp_id]))
 
     for identity <- removed do
@@ -65,7 +68,8 @@ defmodule Portal.Avatars do
   Stores a photo unless it is not a JPEG or PNG under the size limit. A
   sign-in photo is not saved over a directory photo.
   """
-  def store(%ExternalIdentity{} = identity, source, etag, body) when source in [:directory, :picture] do
+  def store(%ExternalIdentity{} = identity, source, etag, body)
+      when source in [:directory, :picture] do
     case image_type(body) do
       type when is_binary(type) and byte_size(body) <= @max_bytes ->
         :ok = Storage.put!(blob_name(identity, etag), body, type)
@@ -106,7 +110,11 @@ defmodule Portal.Avatars do
     ""
     |> Storage.stream!()
     |> Enum.each(fn blobs ->
-      blobs = Enum.filter(blobs, fn {_name, last_modified} -> DateTime.before?(last_modified, cutoff) end)
+      blobs =
+        Enum.filter(blobs, fn {_name, last_modified} ->
+          DateTime.before?(last_modified, cutoff)
+        end)
+
       kept = linked_blob_names(blobs)
 
       for {name, _last_modified} <- blobs, not MapSet.member?(kept, name) do
@@ -131,8 +139,11 @@ defmodule Portal.Avatars do
   """
   def put_actor_avatar(%Portal.Actor{} = actor) do
     case enabled?() && Database.get_actor_avatar(actor.account_id, actor.id) do
-      %{id: identity_id, etag: etag} -> %{actor | avatar_identity_id: identity_id, avatar_etag: etag}
-      _none -> actor
+      %{id: identity_id, etag: etag} ->
+        %{actor | avatar_identity_id: identity_id, avatar_etag: etag}
+
+      _none ->
+        actor
     end
   end
 
@@ -160,7 +171,9 @@ defmodule Portal.Avatars do
     :crypto.hash(:sha256, etag) |> binary_part(0, 9) |> Base.url_encode64(padding: false)
   end
 
-  defp directory_photo_changed?(%{avatar_source: :directory, avatar_etag: stored}, etag), do: etag != stored
+  defp directory_photo_changed?(%{avatar_source: :directory, avatar_etag: stored}, etag),
+    do: etag != stored
+
   defp directory_photo_changed?(_identity, etag), do: not is_nil(etag)
 
   defp blob_name(identity, etag), do: "#{identity.account_id}/#{identity.id}/#{version(etag)}"
@@ -202,7 +215,8 @@ defmodule Portal.Avatars do
 
     def get_actor_avatar(account_id, actor_id) do
       from(i in ExternalIdentity,
-        where: i.account_id == ^account_id and i.actor_id == ^actor_id and not is_nil(i.avatar_etag),
+        where:
+          i.account_id == ^account_id and i.actor_id == ^actor_id and not is_nil(i.avatar_etag),
         order_by: [desc: i.avatar_source == :directory, desc: i.updated_at, desc: i.id],
         limit: 1,
         select: %{id: i.id, etag: i.avatar_etag}
@@ -217,7 +231,8 @@ defmodule Portal.Avatars do
       {account_ids, ids} = Enum.unzip(keys)
 
       from(i in ExternalIdentity,
-        where: i.account_id in ^Enum.uniq(account_ids) and i.id in ^ids and not is_nil(i.avatar_etag),
+        where:
+          i.account_id in ^Enum.uniq(account_ids) and i.id in ^ids and not is_nil(i.avatar_etag),
         select: {i.account_id, i.id, i.avatar_etag}
       )
       |> Safe.unscoped()
@@ -241,7 +256,10 @@ defmodule Portal.Avatars do
       {count, _rows} =
         identity
         |> identity_query()
-        |> where([i], i.avatar_source == ^identity.avatar_source and i.avatar_etag == ^identity.avatar_etag)
+        |> where(
+          [i],
+          i.avatar_source == ^identity.avatar_source and i.avatar_etag == ^identity.avatar_etag
+        )
         |> Safe.unscoped()
         |> Safe.update_all(set: [avatar_source: nil, avatar_etag: nil])
 
@@ -257,7 +275,9 @@ defmodule Portal.Avatars do
     end
 
     defp identity_query(identity) do
-      from(i in ExternalIdentity, where: i.account_id == ^identity.account_id and i.id == ^identity.id)
+      from(i in ExternalIdentity,
+        where: i.account_id == ^identity.account_id and i.id == ^identity.id
+      )
     end
   end
 end

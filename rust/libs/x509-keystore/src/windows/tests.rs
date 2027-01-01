@@ -10,11 +10,11 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use ring::signature::{
+use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_ASN1, RSA_PKCS1_2048_8192_SHA256, RSA_PSS_2048_8192_SHA256,
     UnparsedPublicKey, VerificationAlgorithm,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use rustls::SignatureAlgorithm;
 use x509_parser::prelude::{FromDer as _, X509Certificate};
 
@@ -181,7 +181,7 @@ fn assert_signs_every_advertised_scheme(identity: &Identity, certificate: &[u8])
     }
 }
 
-/// Returns the `ring` algorithm that verifies signatures made with `scheme`.
+/// Returns the `aws-lc-rs` algorithm that verifies signatures made with `scheme`.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "the tests only ever ask for a scheme `signature_schemes` advertises"
@@ -191,7 +191,7 @@ fn verification_algorithm(scheme: SignatureScheme) -> &'static dyn VerificationA
         SignatureScheme::RSA_PSS_SHA256 => &RSA_PSS_2048_8192_SHA256,
         SignatureScheme::RSA_PKCS1_SHA256 => &RSA_PKCS1_2048_8192_SHA256,
         SignatureScheme::ECDSA_NISTP256_SHA256 => &ECDSA_P256_SHA256_ASN1,
-        unexpected => panic!("no `ring` verifier for {unexpected:?}"),
+        unexpected => panic!("no `aws-lc-rs` verifier for {unexpected:?}"),
     }
 }
 

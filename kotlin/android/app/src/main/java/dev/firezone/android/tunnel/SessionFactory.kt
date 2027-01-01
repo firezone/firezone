@@ -7,13 +7,13 @@ import uniffi.connlib.EventStream
 import uniffi.connlib.SessionInterface
 
 // A connlib session together with the `close` that releases it.
-interface TunnelSession :
+interface ConnlibSession :
     SessionInterface,
     AutoCloseable
 
 // A session together with its event stream, which is handed out only once.
-data class TunnelConnection(
-    val session: TunnelSession,
+data class ConnlibConnection(
+    val session: ConnlibSession,
     val events: EventStream,
 ) : AutoCloseable by session
 
@@ -23,5 +23,5 @@ fun interface SessionFactory {
     fun open(
         config: AndroidSessionConfig,
         tlsIdentity: ClientTlsIdentity?,
-    ): TunnelConnection
+    ): ConnlibConnection
 }

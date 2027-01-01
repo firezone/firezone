@@ -5,7 +5,7 @@
 //! Loading once and reusing the result keeps the certificate a client presents and the one it
 //! describes the same, even when the keystore changes between two reads.
 //!
-//! Reading certificates and evaluating Firezone's rules for them is `x509-claims`'s job; this
+//! Reading certificates and evaluating Firezone's rules for them is `managed-certificate-claims`'s job; this
 //! crate only talks to the keystores. Private-key material never leaves them: every handshake
 //! signature is delegated back to the keystore.
 
@@ -17,7 +17,7 @@ use x509_credential::PrivateKey;
 
 /// Re-exported because [`Identity`] carries a [`ParsedCertificate`]: a caller reading its
 /// device claims and rows needs to name their types.
-pub use x509_claims::{Claim, DetailField, ParsedCertificate, ValidationError};
+pub use managed_certificate_claims::{Claim, DetailField, ParsedCertificate, ValidationError};
 /// Re-exported because [`Identity::client_certificate`] hands out a [`ClientCertificate`].
 pub use x509_credential::ClientCertificate;
 
@@ -45,7 +45,7 @@ use unsupported as keystore;
 ///
 /// Returns an error whenever the walk fails; which failures a caller tolerates is its policy.
 pub fn identity() -> Result<Option<Identity>, Error> {
-    keystore::identity(x509_claims::DEVICE_CERTIFICATE_COMMON_NAME)
+    keystore::identity(managed_certificate_claims::DEVICE_CERTIFICATE_COMMON_NAME)
 }
 
 /// A client identity a keystore backend selected.

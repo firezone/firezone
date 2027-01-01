@@ -166,7 +166,8 @@ defmodule Portal.OAuth do
            decode(encoded, "mcp_code"),
          :ok <- Portal.OAuth.ClientAuthentication.authenticate(params, client_id),
          {:ok, code} <- Database.take_authorization_code(account_id, id, client_id),
-         :ok <- Authentication.verify_fragment(code.secret_hash, code.secret_salt, nonce, fragment),
+         :ok <-
+           Authentication.verify_fragment(code.secret_hash, code.secret_salt, nonce, fragment),
          :ok <- validate_code_freshness(code),
          :ok <- validate_code_binding(code, params, expected_resource),
          :ok <- validate_verifier(code, verifier) do
@@ -531,7 +532,8 @@ defmodule Portal.OAuth do
     ]
 
     case Database.rotate_token(token, updates) do
-      {:ok, updated} -> {:ok, token_response(updated, access_fragment, refresh_fragment)}
+      {:ok, updated} ->
+        {:ok, token_response(updated, access_fragment, refresh_fragment)}
 
       :error ->
         # A compare-and-swap failure means another use of this refresh token
@@ -543,7 +545,11 @@ defmodule Portal.OAuth do
   end
 
   defp token_response(%OAuthToken{} = token, access_fragment, refresh_fragment) do
-    encoded = %{token | secret_fragment: access_fragment, refresh_secret_fragment: refresh_fragment}
+    encoded = %{
+      token
+      | secret_fragment: access_fragment,
+        refresh_secret_fragment: refresh_fragment
+    }
 
     %{
       access_token: Authentication.encode_fragment!(encoded),
@@ -647,7 +653,11 @@ defmodule Portal.OAuth do
     # Deleting and returning in one statement makes the code single use even
     # when two exchanges race: only one delete can match the row.
     def take_authorization_code(account_id, id, client_id) do
-      client_ids = from(clients in Portal.OAuthClient, where: clients.client_id == ^client_id, select: clients.id)
+      client_ids =
+        from(clients in Portal.OAuthClient,
+          where: clients.client_id == ^client_id,
+          select: clients.id
+        )
 
       from(codes in OAuthAuthorizationCode,
         where: codes.account_id == ^account_id,

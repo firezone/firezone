@@ -19,7 +19,7 @@ public protocol TunnelProviderManager: AnyObject {
   var protocolConfiguration: NEVPNProtocol? { get set }
   /// The tunnel session backing this manager, if its connection is a provider
   /// session. Mockable counterpart of the concrete, un-mockable `connection`.
-  var tunnelSession: (any TunnelSessionProtocol)? { get }
+  var tunnelSession: (any TunnelProviderSession)? { get }
   /// The identifier of the network extension this manager launches; production
   /// derives it from the app bundle, so a test can substitute a fixed one.
   var extensionBundleIdentifier: String { get }
@@ -45,7 +45,7 @@ extension NETunnelProviderManager: TunnelProviderManager {
     "\(Bundle.main.bundleIdentifier!).network-extension"
   }
 
-  public var tunnelSession: (any TunnelSessionProtocol)? {
+  public var tunnelSession: (any TunnelProviderSession)? {
     connection as? NETunnelProviderSession
   }
 
@@ -168,7 +168,7 @@ public final class VPNConfigurationManager {
     }
 
     let missingProviderBundleIdentifier = selected.configuration.providerBundleIdentifier == nil
-    let isManaged = missingProviderBundleIdentifier || selected.hasIdentityReference
+    let isManaged = missingProviderBundleIdentifier || selected.configuration.isManagedProfile
 
     Log.info(
       "Loaded the Firezone VPN configuration (managed=\(isManaged), clientCertificate=\(selected.hasIdentityReference))"
@@ -183,6 +183,10 @@ public final class VPNConfigurationManager {
       )
 
       selected.configuration.providerBundleIdentifier = selected.manager.extensionBundleIdentifier
+      // Once repaired, only this marker still shows that the administrator owns the profile.
+      var providerConfiguration = selected.configuration.providerConfiguration ?? [:]
+      providerConfiguration[Configuration.Keys.managedProfile] = "true"
+      selected.configuration.providerConfiguration = providerConfiguration
       selected.manager.protocolConfiguration = selected.configuration
 
       try await selected.manager.saveToPreferences()
@@ -207,7 +211,7 @@ public final class VPNConfigurationManager {
     try await manager.loadFromPreferences()
   }
 
-  public func session() -> (any TunnelSessionProtocol)? {
+  public func session() -> (any TunnelProviderSession)? {
     return manager.tunnelSession
   }
 
@@ -357,5 +361,13 @@ public final class VPNConfigurationManager {
 
     try await manager.saveToPreferences()
     try await manager.loadFromPreferences()
+  }
+}
+
+extension NETunnelProviderProtocol {
+  /// Whether an administrator installed this configuration, so its settings are theirs.
+  public var isManagedProfile: Bool {
+    identityReference != nil
+      || providerConfiguration?[Configuration.Keys.managedProfile] as? String == "true"
   }
 }

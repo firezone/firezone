@@ -73,13 +73,16 @@ defmodule Portal.Devices.Posture do
         account_id
         |> Database.list_matches(device_ids, mdm_ids, serials, providers)
         |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
-        |> Map.new(fn {device_id, rows} -> {device_id, matches(rows, Map.fetch!(keys_by_id, device_id))} end)
+        |> Map.new(fn {device_id, rows} ->
+          {device_id, matches(rows, Map.fetch!(keys_by_id, device_id))}
+        end)
     end
   end
 
   @doc "The matched rows grouped by provider type, the shape the posture evaluator reads."
   @spec rows_by_type(Device.t()) :: %{atom() => [struct()]}
-  def rows_by_type(device), do: device |> match_all(:enabled) |> Map.get(device.id, []) |> group_rows()
+  def rows_by_type(device),
+    do: device |> match_all(:enabled) |> Map.get(device.id, []) |> group_rows()
 
   @doc "`rows_by_type/1` for a batch of devices of one account, keyed by device id."
   @spec rows_by_type_all([Device.t()]) :: %{Ecto.UUID.t() => %{atom() => [struct()]}}
@@ -173,7 +176,10 @@ defmodule Portal.Devices.Posture do
   defp match_keys(%Device{} = device) do
     attested =
       Enum.reject(
-        [mdm_device_id: device.last_attested_mdm_device_id, attested_serial: device.last_attested_device_serial],
+        [
+          mdm_device_id: device.last_attested_mdm_device_id,
+          attested_serial: device.last_attested_device_serial
+        ],
         fn {_rung, value} -> is_nil(value) end
       )
 
@@ -191,13 +197,18 @@ defmodule Portal.Devices.Posture do
     provider_matches =
       latest(
         for {type, index} <- [intune: 0, iru: 1, santa: 2, sentinelone: 3, sophos: 4],
-            row <- rows |> Enum.map(&elem(&1, index)) |> Enum.reject(&is_nil/1) |> Enum.uniq_by(&Ecto.primary_key/1),
+            row <-
+              rows
+              |> Enum.map(&elem(&1, index))
+              |> Enum.reject(&is_nil/1)
+              |> Enum.uniq_by(&Ecto.primary_key/1),
             rung = matched_rung(type, keys, row),
             not is_nil(rung),
             do: {type, row, rung, nil}
       )
 
-    kept_intune = MapSet.new(for {:intune, row, _rung, _via} <- provider_matches, do: Ecto.primary_key(row))
+    kept_intune =
+      MapSet.new(for {:intune, row, _rung, _via} <- provider_matches, do: Ecto.primary_key(row))
 
     defender_matches =
       for {intune, _iru, _santa, _sentinelone, _sophos, defender} <- rows,
@@ -216,7 +227,9 @@ defmodule Portal.Devices.Posture do
   # marks its own duplicates as merged, and those lose first.
   defp latest(matches) do
     matches
-    |> Enum.group_by(fn {type, row, _rung, _via} -> {type, row.posture_provider_id, duplicate_key(type, row)} end)
+    |> Enum.group_by(fn {type, row, _rung, _via} ->
+      {type, row.posture_provider_id, duplicate_key(type, row)}
+    end)
     |> Enum.map(fn {_key, group} -> Enum.min_by(group, &freshness/1) end)
   end
 
@@ -255,8 +268,11 @@ defmodule Portal.Devices.Posture do
   end
 
   defp group_rows(matches) do
-    Enum.group_by(matches, fn {type, _row, _rung, _via} -> type end, fn {_type, row, _rung, _via} -> row end)
+    Enum.group_by(matches, fn {type, _row, _rung, _via} -> type end, fn {_type, row, _rung, _via} ->
+      row
+    end)
   end
+
   defmodule Database do
     import Ecto.Query
     alias Portal.{Defender, Device, Intune, Iru, Safe, Santa, SentinelOne, Sophos}
@@ -276,15 +292,30 @@ defmodule Portal.Devices.Posture do
       batch = %{all?: all?, account_id: account_id, mdm_ids: mdm_ids, serials: serials}
 
       from(d in Device, as: :device, where: d.account_id == ^account_id and d.id in ^device_ids)
-      |> with_cte("intune_candidates", as: ^candidates(Intune.Device, Intune.PostureProvider, :intune_id, batch), materialized: true)
+      |> with_cte("intune_candidates",
+        as: ^candidates(Intune.Device, Intune.PostureProvider, :intune_id, batch),
+        materialized: true
+      )
       |> join_intune()
-      |> with_cte("iru_candidates", as: ^candidates(Iru.Device, Iru.PostureProvider, :iru_id, batch), materialized: true)
+      |> with_cte("iru_candidates",
+        as: ^candidates(Iru.Device, Iru.PostureProvider, :iru_id, batch),
+        materialized: true
+      )
       |> join_iru()
-      |> with_cte("santa_candidates", as: ^candidates(Santa.Device, Santa.PostureProvider, nil, batch), materialized: true)
+      |> with_cte("santa_candidates",
+        as: ^candidates(Santa.Device, Santa.PostureProvider, nil, batch),
+        materialized: true
+      )
       |> join_santa()
-      |> with_cte("sentinelone_candidates", as: ^candidates(SentinelOne.Device, SentinelOne.PostureProvider, nil, batch), materialized: true)
+      |> with_cte("sentinelone_candidates",
+        as: ^candidates(SentinelOne.Device, SentinelOne.PostureProvider, nil, batch),
+        materialized: true
+      )
       |> join_sentinelone()
-      |> with_cte("sophos_candidates", as: ^candidates(Sophos.Device, Sophos.PostureProvider, nil, batch), materialized: true)
+      |> with_cte("sophos_candidates",
+        as: ^candidates(Sophos.Device, Sophos.PostureProvider, nil, batch),
+        materialized: true
+      )
       |> join_sophos()
       |> join_defender(all?)
       |> select(
@@ -322,7 +353,8 @@ defmodule Portal.Devices.Posture do
         as: :santa,
         on:
           s.account_id == d.account_id and
-            (s.serial_number == d.last_attested_device_serial or s.serial_number == d.device_serial)
+            (s.serial_number == d.last_attested_device_serial or
+               s.serial_number == d.device_serial)
       )
     end
 
@@ -331,7 +363,8 @@ defmodule Portal.Devices.Posture do
         as: :sentinelone,
         on:
           o.account_id == d.account_id and
-            (o.serial_number == d.last_attested_device_serial or o.serial_number == d.device_serial)
+            (o.serial_number == d.last_attested_device_serial or
+               o.serial_number == d.device_serial)
       )
     end
 
@@ -340,12 +373,17 @@ defmodule Portal.Devices.Posture do
         as: :sophos,
         on:
           x.account_id == d.account_id and
-            (x.serial_number == d.last_attested_device_serial or x.serial_number == d.device_serial)
+            (x.serial_number == d.last_attested_device_serial or
+               x.serial_number == d.device_serial)
       )
     end
 
     defp join_defender(query, all?) do
-      join(query, :left, [device: d, intune: i], f in subquery(rows(Defender.Device, Defender.PostureProvider, all?)),
+      join(
+        query,
+        :left,
+        [device: d, intune: i],
+        f in subquery(rows(Defender.Device, Defender.PostureProvider, all?)),
         as: :defender,
         on:
           f.account_id == d.account_id and

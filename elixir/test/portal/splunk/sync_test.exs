@@ -59,6 +59,7 @@ defmodule Portal.Splunk.SyncTest do
       assert event["sourcetype"] == "firezone:session"
       assert event["event"]["type"] == "session"
       assert event["event"]["log_id"] == log.log_id
+
       assert_in_delta String.to_float(event["time"]),
                       DateTime.to_unix(log.timestamp, :millisecond) / 1000,
                       0.001
@@ -67,6 +68,31 @@ defmodule Portal.Splunk.SyncTest do
       assert cursor.cursor == log.seq
       assert cursor.synced_count == 1
       assert cursor.last_synced_at
+    end
+
+    test "a live cursor records the delivered time and still reads rows written just before it",
+         %{account: account} do
+      sink = splunk_log_sink_fixture(account: account, enabled_streams: [:session])
+      assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+
+      log = session_log_fixture(account: account)
+      assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_receive {:hec, _conn, [_event]}
+
+      cursor = get_cursor(sink, :session, :live)
+      assert_in_delta DateTime.diff(cursor.cursor_at, log.timestamp, :millisecond), 0, 1
+
+      late =
+        session_log_fixture(
+          account: account,
+          timestamp: DateTime.add(log.timestamp, -30, :minute)
+        )
+
+      assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_receive {:hec, _conn, [event]}
+      assert event["event"]["log_id"] == late.log_id
+
+      assert get_cursor(sink, :session, :live).cursor_at == cursor.cursor_at
     end
 
     test "delivers every enabled stream with its own sourcetype", %{account: account} do
@@ -170,7 +196,9 @@ defmodule Portal.Splunk.SyncTest do
 
       Portal.LogSinks.Delivery.Database.seed_missing_cursors(sink)
       backfill = get_cursor(sink, :session, :backfill)
-      {:ok, drained} = Portal.LogSinks.Delivery.Database.advance_cursor(backfill, log.seq, 1, 0)
+
+      {:ok, drained} =
+        Portal.LogSinks.Delivery.Database.advance_cursor(backfill, log.seq, nil, 1, 0)
 
       # A transaction holding a seq below until_seq may commit up to a lag
       # window after the cursor was seeded, so a freshly seeded cursor must
@@ -203,6 +231,7 @@ defmodule Portal.Splunk.SyncTest do
       assert start_event["event"]["log_id"] == flow.log_id <> "-s"
       refute Map.has_key?(start_event["event"], "phase")
       assert start_event["event"]["timestamp"] == DateTime.to_iso8601(flow.flow_start)
+
       assert_in_delta String.to_float(start_event["time"]),
                       DateTime.to_unix(flow.flow_start, :millisecond) / 1000,
                       0.001
@@ -218,6 +247,7 @@ defmodule Portal.Splunk.SyncTest do
       assert end_event["event"]["log_id"] == flow.log_id <> "-e"
       assert end_event["event"]["timestamp"] == DateTime.to_iso8601(flow_end)
       assert end_event["event"]["rx_bytes"] == 1024
+
       assert_in_delta String.to_float(end_event["time"]),
                       DateTime.to_unix(flow_end, :millisecond) / 1000,
                       0.001
@@ -380,7 +410,8 @@ defmodule Portal.Splunk.SyncTest do
 
       log_output =
         capture_log_for_sink(sink, [level: :error], fn ->
-          assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+          assert :ok =
+                   perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
         end)
 
       assert log_output =~ "Log sink event cannot be delivered, halting stream"
@@ -424,7 +455,8 @@ defmodule Portal.Splunk.SyncTest do
 
       log_output =
         capture_log_for_sink(sink, [level: :error], fn ->
-          assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+          assert :ok =
+                   perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
         end)
 
       assert log_output =~ "Log sink event cannot be delivered, halting stream"
@@ -482,7 +514,8 @@ defmodule Portal.Splunk.SyncTest do
 
       log_output =
         capture_log_for_sink(sink, [], fn ->
-          assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+          assert :ok =
+                   perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
         end)
 
       assert log_output =~ "Log sink event cannot be delivered, halting stream"
@@ -534,7 +567,8 @@ defmodule Portal.Splunk.SyncTest do
 
       log_output =
         capture_log_for_sink(sink, [level: :error], fn ->
-          assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
+          assert :ok =
+                   perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
         end)
 
       assert log_output =~ "Log sink event cannot be delivered, halting stream"
@@ -665,7 +699,12 @@ defmodule Portal.Splunk.SyncTest do
       sink = splunk_log_sink_fixture(account: account, is_disabled: true)
 
       assert :ok = perform_job(Splunk.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
-      assert :ok = perform_job(Splunk.Sync, %{account_id: account.id, log_sink_id: Ecto.UUID.generate()})
+
+      assert :ok =
+               perform_job(Splunk.Sync, %{
+                 account_id: account.id,
+                 log_sink_id: Ecto.UUID.generate()
+               })
 
       refute_receive {:hec, _conn, _events}
       assert Repo.all(LogSinkCursor) == []
@@ -691,7 +730,11 @@ defmodule Portal.Splunk.SyncTest do
 
       assert {:ok, :scheduled} = perform_job(Splunk.Scheduler, %{})
 
-      assert_enqueued(worker: Splunk.Sync, args: %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_enqueued(
+        worker: Splunk.Sync,
+        args: %{account_id: sink.account_id, log_sink_id: sink.id}
+      )
+
       refute_enqueued(worker: Splunk.Sync, args: %{log_sink_id: disabled_sink.id})
       refute_enqueued(worker: Splunk.Sync, args: %{log_sink_id: feature_off_sink.id})
     end
@@ -706,14 +749,15 @@ defmodule Portal.Splunk.SyncTest do
           seq: fragment("nextval('flow_logs_seq_seq')"),
           flow_end: ^flow_end,
           last_packet: ^flow_end,
-          outers: ^[
-            %FlowLog.Outer{
-              src_ip: "203.0.113.10",
-              src_port: 51_820,
-              dst_ip: "198.51.100.5",
-              dst_port: 51_820
-            }
-          ],
+          outers:
+            ^[
+              %FlowLog.Outer{
+                src_ip: "203.0.113.10",
+                src_port: 51_820,
+                dst_ip: "198.51.100.5",
+                dst_port: 51_820
+              }
+            ],
           rx_packets: 10,
           tx_packets: 12,
           rx_bytes: 1024,

@@ -95,5 +95,4 @@ defmodule Portal.Elastic.LogSink do
     |> String.replace_suffix("/_bulk", "")
     |> String.trim_trailing("/")
   end
-
 end

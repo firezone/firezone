@@ -2,8 +2,8 @@ defmodule Portal.Crl.SyncTest do
   use Portal.DataCase, async: true
   use Oban.Testing, repo: Portal.Repo
 
+  import Portal.RepoQueryHelpers
   import Portal.RevocationFixtures
-  import Portal.DeviceFixtures
   import Portal.AccountFixtures
   import Portal.TrustAnchorFixtures
   import Portal.DeviceTrustFixtures
@@ -26,6 +26,66 @@ defmodule Portal.Crl.SyncTest do
     %{account: account, pki: pki}
   end
 
+  describe "replace_revocations/3" do
+    test "writes only the revocations that differ from the cached list", %{
+      account: account,
+      pki: pki
+    } do
+      endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      now = DateTime.utc_now(:second)
+      earlier = DateTime.add(now, -1, :hour)
+
+      Sync.Database.replace_revocations(
+        endpoint,
+        parsed_crl(1, [{"A", now, nil}, {"B", now, nil}, {"C", now, nil}, {"D", now, nil}]),
+        :none
+      )
+
+      statements =
+        capture_statements(fn ->
+          assert Sync.Database.replace_revocations(
+                   endpoint,
+                   parsed_crl(2, [
+                     {"A", now, nil},
+                     {"B", now, "keyCompromise"},
+                     {"C", earlier, nil},
+                     {"E", now, nil}
+                   ]),
+                   :none
+                 ) == {:ok, {4, MapSet.new(["E"]), MapSet.new(["A", "B", "C", "E"])}}
+        end)
+
+      assert [insert_params] =
+               for({"INSERT INTO \"crl_revocations\"" <> _, params} <- statements, do: params)
+
+      assert Enum.filter(["A", "B", "C", "D", "E"], &(&1 in insert_params)) == ["B", "C", "E"]
+
+      assert Portal.CrlRevocation
+             |> Repo.all()
+             |> Enum.map(&{&1.serial, &1.revoked_at, &1.reason})
+             |> Enum.sort() == [
+               {"A", now, nil},
+               {"B", now, "keyCompromise"},
+               {"C", earlier, nil},
+               {"E", now, nil}
+             ]
+
+      assert Repo.one!(Portal.RevocationEndpoint).crl_number == 2
+    end
+
+    test "leaves the issuer's other lists alone", %{account: account, pki: pki} do
+      endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      now = DateTime.utc_now(:second)
+      other = %{endpoint | distribution_point: @mirror_url}
+
+      Sync.Database.replace_revocations(other, parsed_crl(1, [{"A", now, nil}]), :none)
+      Sync.Database.replace_revocations(endpoint, parsed_crl(1, [{"A", now, nil}]), :none)
+      Sync.Database.replace_revocations(endpoint, parsed_crl(2, []), :none)
+
+      assert [%{serial: "A", distribution_point: @mirror_url}] = Repo.all(Portal.CrlRevocation)
+    end
+  end
+
   describe "perform/1" do
     test "caches every serial the CRL revokes", %{account: account, pki: pki} do
       leaf = leaf(pki, :rsa)
@@ -40,6 +100,19 @@ defmodule Portal.Crl.SyncTest do
 
       assert Repo.one!(Portal.RevocationEndpoint).crl_number == 9
       assert is_nil(Repo.one!(Portal.RevocationEndpoint).crl_error)
+    end
+
+    test "caches a list too long for a single insert", %{account: account, pki: pki} do
+      leaf = leaf(pki, :rsa)
+      endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      filler = Enum.to_list(0x1000_0000..0x1000_5000)
+      stub_crl(crl(pki.ca, revoked: [leaf], revoked_serials: filler, number: 2))
+
+      assert perform(endpoint) == {:ok, :refreshed}
+
+      assert Repo.aggregate(Portal.CrlRevocation, :count) == length(filler) + 1
+      assert cert_serial_hex(leaf) in revoked_serials()
+      assert Repo.one!(Portal.RevocationEndpoint).crl_number == 2
     end
 
     test "replaces the previous set rather than merging into it", %{account: account, pki: pki} do
@@ -164,12 +237,14 @@ defmodule Portal.Crl.SyncTest do
       pki: pki
     } do
       leaf = leaf(pki, :rsa)
+
       endpoint =
         revocation_endpoint_fixture(
           account: account,
           issuer_der: pki.ca_der,
           crl_urls: [@crl_url, @mirror_url]
         )
+
       body = crl(pki.ca, revoked: [leaf])
 
       Req.Test.stub(Sync, fn conn ->
@@ -194,6 +269,7 @@ defmodule Portal.Crl.SyncTest do
           issuer_der: pki.ca_der,
           crl_urls: [@crl_url, @mirror_url]
         )
+
       stub_crl(crl(pki.untrusted_ca, revoked: [leaf(pki, :untrusted)]))
 
       # Alternates serve the same bytes, so a rejected list is rejected at all
@@ -236,73 +312,50 @@ defmodule Portal.Crl.SyncTest do
       assert failure(endpoint) =~ "crl_issuer_mismatch"
     end
 
-    test "notifies the session of a certificate that has just been revoked", %{
-      account: account,
-      pki: pki
-    } do
+    test "notifies the sessions riding on a revoked certificate", %{account: account, pki: pki} do
       leaf = leaf(pki, :rsa)
-      device =
-        attested_client_fixture(
-          account: account,
-          issuer_der: pki.ca_der,
-          certificate: leaf,
-          token: Portal.TokenFixtures.client_token_fixture(account: account)
-        )
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
       issuer = X509.subject(pki.ca_der)
       serial = cert_serial_hex(leaf)
 
-      Portal.PG.register(device.id)
+      :ok = Portal.PG.join(Portal.PG.certificate_key(account.id, issuer, serial))
       stub_crl(crl(pki.ca, revoked: [leaf]))
 
       assert perform(endpoint) == {:ok, :refreshed}
-
-      # Named rather than acted on: the device columns record the last
-      # certificate a device ever presented, so only the session knows whether
-      # this revocation is about the certificate it is actually using.
       assert_receive {:certificate_revoked, ^issuer, ^serial}
     end
 
-    test "leaves a device holding the same serial from another CA alone", %{
+    test "leaves a session holding the same serial from another CA alone", %{
       account: account,
       pki: pki
     } do
       leaf = leaf(pki, :rsa)
-      device =
-        attested_client_fixture(
-          account: account,
-          issuer_der: pki.untrusted_ca_der,
-          certificate: leaf,
-          token: Portal.TokenFixtures.client_token_fixture(account: account)
-        )
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      other_issuer = X509.subject(pki.untrusted_ca_der)
 
-      Portal.PG.register(device.id)
+      :ok =
+        Portal.PG.join(Portal.PG.certificate_key(account.id, other_issuer, cert_serial_hex(leaf)))
+
       stub_crl(crl(pki.ca, revoked: [leaf]))
 
       assert perform(endpoint) == {:ok, :refreshed}
       refute_receive {:certificate_revoked, _issuer, _serial}
     end
 
-    test "does not notify again for a serial already cached", %{account: account, pki: pki} do
+    test "notifies again for a serial already cached", %{account: account, pki: pki} do
       leaf = leaf(pki, :rsa)
-      device =
-        attested_client_fixture(
-          account: account,
-          issuer_der: pki.ca_der,
-          certificate: leaf,
-          token: Portal.TokenFixtures.client_token_fixture(account: account)
-        )
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
+      issuer = X509.subject(pki.ca_der)
+      serial = cert_serial_hex(leaf)
 
       stub_crl(crl(pki.ca, revoked: [leaf]))
       assert perform(endpoint) == {:ok, :refreshed}
 
-      Portal.PG.register(device.id)
+      :ok = Portal.PG.join(Portal.PG.certificate_key(account.id, issuer, serial))
       stub_crl(crl(pki.ca, revoked: [leaf], number: 2))
 
       assert perform(endpoint) == {:ok, :refreshed}
-      refute_receive {:certificate_revoked, _issuer, _serial}
+      assert_receive {:certificate_revoked, ^issuer, ^serial}
     end
 
     test "applies the delta on top of the complete list", %{account: account, pki: pki} do
@@ -459,10 +512,12 @@ defmodule Portal.Crl.SyncTest do
       endpoint = revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der)
 
       base = crl(pki.ca, revoked: [base_only], number: 5, freshest: @delta_url)
+
       stub_paths(%{
         "/ca.crl" => base,
         "/delta.crl" => crl(pki.ca, revoked: [delta_only], number: 6, delta: 5)
       })
+
       assert perform(endpoint) == {:ok, :refreshed}
       assert Repo.aggregate(Portal.CrlRevocation, :count) == 2
 
@@ -521,7 +576,11 @@ defmodule Portal.Crl.SyncTest do
 
     test "does nothing once the list was turned off", %{account: account, pki: pki} do
       endpoint =
-        revocation_endpoint_fixture(account: account, issuer_der: pki.ca_der, crl_is_disabled: true)
+        revocation_endpoint_fixture(
+          account: account,
+          issuer_der: pki.ca_der,
+          crl_is_disabled: true
+        )
 
       Req.Test.stub(Sync, fn _conn -> flunk("a turned-off list must not be fetched") end)
 
@@ -674,6 +733,21 @@ defmodule Portal.Crl.SyncTest do
         :error -> Req.Test.transport_error(conn, :econnrefused)
       end
     end)
+  end
+
+  defp parsed_crl(number, revocations) do
+    now = DateTime.utc_now(:second)
+
+    %{
+      number: number,
+      this_update: now,
+      next_update: DateTime.add(now, 7, :day),
+      revocations:
+        for(
+          {serial, revoked_at, reason} <- revocations,
+          do: %{serial: serial, revoked_at: revoked_at, reason: reason}
+        )
+    }
   end
 
   defp revoked_serials do

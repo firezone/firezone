@@ -16,6 +16,8 @@ defmodule Portal.Repo.Migrations.NormalizeExternalIdentitySyncStatesTimestamps d
     execute("SET LOCAL timezone TO 'UTC'")
     execute("SET LOCAL lock_timeout TO '5s'")
 
-    execute(~s|ALTER TABLE "external_identity_sync_states" ALTER COLUMN "synced_at" TYPE #{target_type}|)
+    execute(
+      ~s|ALTER TABLE "external_identity_sync_states" ALTER COLUMN "synced_at" TYPE #{target_type}|
+    )
   end
 end

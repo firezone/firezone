@@ -14,6 +14,7 @@ ebpf-shared = { workspace = true }
 git-sha = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
+jiff = { workspace = true }
 logging = { workspace = true }
 once_cell = { workspace = true }
 otel-attributes = { workspace = true }
@@ -24,6 +25,7 @@ secrecy = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 sha2 = { workspace = true }
 smallvec = { workspace = true }
+special-use-ip = { workspace = true }
 stun_codec = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

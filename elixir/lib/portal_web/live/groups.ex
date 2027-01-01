@@ -32,7 +32,9 @@ defmodule PortalWeb.Groups do
     socket =
       socket
       |> assign(page_title: "Groups", selected_group: nil)
-      |> assign_async(:groups_count, fn -> {:ok, %{groups_count: Database.count_groups(subject)}} end)
+      |> assign_async(:groups_count, fn ->
+        {:ok, %{groups_count: Database.count_groups(subject)}}
+      end)
       |> assign(base_group_assigns(socket))
       |> assign(groups: [], groups_metadata: %Portal.Repo.OffsetPaginator.Metadata{})
       |> LiveTable.assign_live_table("groups",
@@ -43,9 +45,22 @@ defmodule PortalWeb.Groups do
         ],
         loader: &load_groups/2
       )
+      |> Reauthentication.require_recent_sign_in(events: &grants_access?/3)
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
+  end
+
+  # Adding members, or granting or changing access to a Resource, needs a
+  # recent sign-in.
+  defp grants_access?(event, _params, socket) when event in ["create", "save"],
+    do: socket.assigns.group_form.members_to_add != []
+
+  defp grants_access?(event, _params, _socket) do
+    event in ~w[
+      add_member open_grant_resource_form submit_grant_resource
+      enable_resource_access disable_resource_access
+    ]
   end
 
   # Add Group Panel
@@ -128,7 +143,8 @@ defmodule PortalWeb.Groups do
      end)}
   end
 
-  def handle_info(message, socket), do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
+  def handle_info(message, socket),
+    do: PortalWeb.Live.Helpers.handle_info_fallback(message, socket)
 
   def handle_event(event, params, socket)
       when event in [
@@ -142,7 +158,10 @@ defmodule PortalWeb.Groups do
       do: LiveTable.handle_live_table_event(event, params, socket)
 
   def handle_event("close_panel", _params, socket) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups")
+     )}
   end
 
   def handle_event("confirm_delete_group", _params, socket) do
@@ -156,17 +175,29 @@ defmodule PortalWeb.Groups do
   def handle_event("handle_keydown", %{"key" => "Escape"}, socket)
       when socket.assigns.group_panel.view == :edit_form do
     {:noreply,
-     push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{socket.assigns.selected_group.id}"))}
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(
+           socket,
+           ~p"/#{socket.assigns.account}/groups/#{socket.assigns.selected_group.id}"
+         )
+     )}
   end
 
   def handle_event("handle_keydown", %{"key" => "Escape"}, socket)
       when socket.assigns.group_panel.view == :new_form do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups")
+     )}
   end
 
   def handle_event("handle_keydown", %{"key" => "Escape"}, socket)
       when not is_nil(socket.assigns.selected_group) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups"))}
+    {:noreply,
+     push_patch(socket,
+       to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups")
+     )}
   end
 
   def handle_event("handle_keydown", _params, socket) do
@@ -283,7 +314,13 @@ defmodule PortalWeb.Groups do
         %{"tab" => tab},
         %{assigns: %{selected_group: %Group{} = group}} = socket
       ) do
-    {:noreply, push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{group}", tab: tab))}
+    {:noreply,
+     push_patch(socket,
+       to:
+         LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{group}",
+           tab: tab
+         )
+     )}
   end
 
   def handle_event("switch_group_tab", _params, %{assigns: %{selected_group: nil}} = socket) do
@@ -339,7 +376,7 @@ defmodule PortalWeb.Groups do
       |> Enum.map(&PolicyComponents.available_conditions/1)
       |> case do
         [] -> []
-        lists -> Enum.reduce(lists, &(Enum.filter(&2, fn c -> c in &1 end)))
+        lists -> Enum.reduce(lists, &Enum.filter(&2, fn c -> c in &1 end))
       end
 
     active =
@@ -376,6 +413,7 @@ defmodule PortalWeb.Groups do
       |> PolicyComponents.map_condition_params(empty_values: :drop)
       |> PolicyComponents.maybe_drop_unsupported_conditions(socket)
       |> Postures.maybe_drop_unsupported(socket.assigns.grant_conditions.postures)
+      |> Postures.put_device_trust(socket.assigns.grant_conditions.postures)
       |> Map.put("group_id", group.id)
 
     result =
@@ -389,6 +427,9 @@ defmodule PortalWeb.Groups do
       end)
 
     case result do
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       :ok ->
         resources = Database.list_resources_for_group(group, socket.assigns.subject)
 
@@ -518,10 +559,16 @@ defmodule PortalWeb.Groups do
 
     cond do
       days == [] or on == "" or off == "" ->
-        {:noreply, merge_state(socket, :grant_conditions, tod_pending_error: "Must choose day, on-time, and off-time")}
+        {:noreply,
+         merge_state(socket, :grant_conditions,
+           tod_pending_error: "Must choose day, on-time, and off-time"
+         )}
 
       not valid_tod_range?(on, off) ->
-        {:noreply, merge_state(socket, :grant_conditions, tod_pending_error: "End time must be after start time")}
+        {:noreply,
+         merge_state(socket, :grant_conditions,
+           tod_pending_error: "End time must be after start time"
+         )}
 
       true ->
         {:noreply,
@@ -656,7 +703,9 @@ defmodule PortalWeb.Groups do
             socket
             |> put_flash(:success, "Group deleted successfully")
             |> LiveTable.reload_live_table!("groups")
-            |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups"))
+            |> push_patch(
+              to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups")
+            )
 
           {:noreply, socket}
 
@@ -677,17 +726,29 @@ defmodule PortalWeb.Groups do
       {:ok, group} ->
         group =
           group
-          |> Map.put(:actors, Enum.sort_by(socket.assigns.group_form.members_to_add, &actor_sort_key/1))
-          |> Map.put(:memberships, build_memberships_for_group(group, socket.assigns.group_form.members_to_add))
+          |> Map.put(
+            :actors,
+            Enum.sort_by(socket.assigns.group_form.members_to_add, &actor_sort_key/1)
+          )
+          |> Map.put(
+            :memberships,
+            build_memberships_for_group(group, socket.assigns.group_form.members_to_add)
+          )
 
         socket =
           socket
           |> assign(selected_group: group)
           |> put_flash(:success, "Group created successfully")
           |> LiveTable.reload_live_table!("groups")
-          |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{group.id}"))
+          |> push_patch(
+            to:
+              LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{group.id}")
+          )
 
         {:noreply, socket}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         {:noreply, merge_state(socket, :group_form, form: to_form(changeset))}
@@ -721,9 +782,18 @@ defmodule PortalWeb.Groups do
             |> assign(selected_group: updated_group)
             |> put_flash(:success, "Group updated successfully")
             |> LiveTable.reload_live_table!("groups")
-            |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{group.id}"))
+            |> push_patch(
+              to:
+                LiveTable.live_table_path(
+                  socket,
+                  ~p"/#{socket.assigns.account}/groups/#{group.id}"
+                )
+            )
 
           {:noreply, socket}
+
+        {:error, :reauthentication_required} ->
+          {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
         {:error, changeset} ->
           {:noreply, merge_state(socket, :group_form, form: to_form(changeset))}
@@ -732,7 +802,7 @@ defmodule PortalWeb.Groups do
       {:noreply,
        socket
        |> put_flash(:error, "This group cannot be edited")
-      |> close_panel()}
+       |> close_panel()}
     end
   end
 
@@ -765,7 +835,9 @@ defmodule PortalWeb.Groups do
       {:noreply,
        socket
        |> put_flash(:error, "This group cannot be edited")
-       |> push_patch(to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{id}"))}
+       |> push_patch(
+         to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups/#{id}")
+       )}
     end
   end
 
@@ -829,7 +901,9 @@ defmodule PortalWeb.Groups do
         </:action>
         <:stats>
           <.async_result :let={count} assign={@groups_count}>
-            <:loading><Core.badge type="primary">Loading...</Core.badge></:loading>
+            <:loading>
+              <Core.badge type="primary">Loading...</Core.badge>
+            </:loading>
             <Core.dual_badge type="primary">
               <:left>{count}</:left>
               <:right>Total</:right>
@@ -846,7 +920,9 @@ defmodule PortalWeb.Groups do
           rows={@groups}
           row_id={&"group-#{&1.group.id}"}
           row_click={fn row -> ~p"/#{@account}/groups/#{row.group.id}?#{@query_params}" end}
-          row_selected={fn row -> not is_nil(@selected_group) and row.group.id == @selected_group.id end}
+          row_selected={
+            fn row -> not is_nil(@selected_group) and row.group.id == @selected_group.id end
+          }
           filters={@filters_by_table_id["groups"]}
           filter={@filter_form_by_table_id["groups"]}
           ordered_by={@order_by_table_id["groups"]}
@@ -855,7 +931,11 @@ defmodule PortalWeb.Groups do
         >
           <:col :let={row} field={{:groups, :name}} label="Name" class="w-full">
             <div class="flex items-center gap-3">
-              <Core.provider_icon provider={Core.provider_type_from_group(row)} size="md" variant="circle" />
+              <Core.provider_icon
+                provider={Core.provider_type_from_group(row)}
+                size="md"
+                variant="circle"
+              />
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5 font-medium text-heading group-hover:text-brand transition-colors">
                   <span class="truncate">{row.group.name}</span>
@@ -915,7 +995,10 @@ defmodule PortalWeb.Groups do
       <GroupComponents.group_panel
         account={@account}
         group={@selected_group}
-        edit_path={@selected_group && LiveTable.live_table_path(assigns, ~p"/#{@account}/groups/#{@selected_group.id}/edit")}
+        edit_path={
+          @selected_group &&
+            LiveTable.live_table_path(assigns, ~p"/#{@account}/groups/#{@selected_group.id}/edit")
+        }
         flash={@flash}
         panel={@group_panel}
         form_state={@group_form}
@@ -1047,6 +1130,7 @@ defmodule PortalWeb.Groups do
     subject = socket.assigns.subject
     page = socket.assigns.group_panel.member_page
     filter = socket.assigns.group_panel.show_member_filter
+
     {members, total} =
       Database.list_group_members(group, subject, page, @member_page_size, filter)
 
@@ -1070,6 +1154,7 @@ defmodule PortalWeb.Groups do
           true
         else
           normalized = String.downcase(filter)
+
           String.contains?(String.downcase(actor.name || ""), normalized) or
             String.contains?(String.downcase(actor.email || ""), normalized)
         end
@@ -1107,7 +1192,12 @@ defmodule PortalWeb.Groups do
     end
   end
 
-  defp apply_member_updates_to_group(existing_group, updated_group, members_to_add, members_to_remove) do
+  defp apply_member_updates_to_group(
+         existing_group,
+         updated_group,
+         members_to_add,
+         members_to_remove
+       ) do
     remove_ids = MapSet.new(members_to_remove, & &1.id)
 
     actors =
@@ -1151,7 +1241,9 @@ defmodule PortalWeb.Groups do
     if return_to = handle_return_to(socket) do
       push_navigate(socket, to: return_to)
     else
-      push_patch(socket, to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups"))
+      push_patch(socket,
+        to: LiveTable.live_table_path(socket, ~p"/#{socket.assigns.account}/groups")
+      )
     end
   end
 
@@ -1282,6 +1374,9 @@ defmodule PortalWeb.Groups do
     )
   end
 
+  defp apply_resource_access_change(socket, {:error, :reauthentication_required}),
+    do: {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
   defp apply_resource_access_change(socket, {:error, _}) do
     {:noreply, put_flash(socket, :error, "Could not update resource access.")}
   end
@@ -1395,8 +1490,15 @@ defmodule PortalWeb.Groups do
     defp hydrate_group_query(query) do
       query
       |> select(
-        [groups: g, member_counts: mc, policy_counts: pc, directory: d,
-         google_directory: gd, entra_directory: ed, okta_directory: od],
+        [
+          groups: g,
+          member_counts: mc,
+          policy_counts: pc,
+          directory: d,
+          google_directory: gd,
+          entra_directory: ed,
+          okta_directory: od
+        ],
         %{
           group: g,
           member_count: coalesce(mc.count, 0),
@@ -1692,7 +1794,10 @@ defmodule PortalWeb.Groups do
 
       changeset =
         %Portal.Policy{}
-        |> cast(attrs, ~w[group_id resource_id flow_log_uploads_enabled require_attestation postures]a)
+        |> cast(
+          attrs,
+          ~w[group_id resource_id flow_log_uploads_enabled device_trust trust_anchor_ids postures]a
+        )
         |> validate_required(~w[group_id resource_id]a)
         |> cast_embed(:conditions, with: &Portal.Policies.Condition.changeset/3)
         |> Portal.Policy.changeset()
@@ -1793,8 +1898,15 @@ defmodule PortalWeb.Groups do
           as: :sync_state
         )
         |> preload(
-          [memberships: m, actors: a, directory: d, google_directory: gd,
-           entra_directory: ed, okta_directory: od, sync_state: gss],
+          [
+            memberships: m,
+            actors: a,
+            directory: d,
+            google_directory: gd,
+            entra_directory: ed,
+            okta_directory: od,
+            sync_state: gss
+          ],
           memberships: m,
           actors: a,
           directory: {d, google_directory: gd, entra_directory: ed, okta_directory: od},
@@ -1848,5 +1960,4 @@ defmodule PortalWeb.Groups do
       |> Safe.update()
     end
   end
-
 end

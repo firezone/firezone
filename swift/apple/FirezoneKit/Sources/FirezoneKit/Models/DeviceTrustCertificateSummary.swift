@@ -8,7 +8,7 @@ import Foundation
 
 /// Why a certificate diagnostics field is not usable as what it names.
 ///
-/// Mirrors `ValidationError` of the `x509claims` bindings, which FirezoneKit cannot import.
+/// Mirrors `ValidationError` of the `managedcertificateclaims` bindings, which FirezoneKit cannot import.
 /// The parser ships the error rather than a sentence so that each client words it itself.
 public enum DeviceTrustValidationError: Hashable, Sendable {
   case empty
@@ -63,7 +63,7 @@ public struct DeviceTrustCertificateSummary: Equatable, Sendable {
 
 /// Where the app installs the certificate parser.
 ///
-/// Parsing happens in Rust and reaches Swift through the `x509claims` UniFFI
+/// Parsing happens in Rust and reaches Swift through the `managedcertificateclaims` UniFFI
 /// bindings, which are compiled into the app and Network Extension targets.
 /// FirezoneKit is a Swift package and cannot import them, so the app hands the
 /// parser over during startup and the diagnostics screen calls back into it.

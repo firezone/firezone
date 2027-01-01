@@ -37,8 +37,6 @@ public enum ConfigurationDefaults {
 
 @MainActor
 public class Configuration: ObservableObject {
-  static let shared = Configuration()
-
   // Forced overrides are cached in providerConfiguration as "forced.<key>".
   nonisolated public static let forcedPrefix = "forced."
   nonisolated public static func forcedKey(for key: String) -> String {
@@ -59,6 +57,7 @@ public class Configuration: ObservableObject {
     public static let disableUpdateCheck = "disableUpdateCheck"
     public static let supportURL = "supportURL"
     public static let userDefaultsMigrated = "userDefaultsMigrated"
+    public static let managedProfile = "managedProfile"
     static let lastCustomAuthURL = "lastCustomAuthURL"
     static let lastCustomApiURL = "lastCustomApiURL"
     static let signedInAccountSlug = "signedInAccountSlug"
@@ -365,6 +364,23 @@ public struct SignInSettings: Codable, Equatable, Sendable {
     self.accountSlug = accountSlug
     self.authURL = authURL
     self.apiURL = apiURL
+  }
+
+  /// Whether an administrator now sets an account slug or API URL other than these, either
+  /// as an MDM forced value or through a VPN profile they manage as a whole.
+  public func differsFromManaged(
+    in providerConfiguration: [String: String], profileIsManaged: Bool
+  ) -> Bool {
+    func managed(_ key: String, default defaultValue: String) -> String? {
+      providerConfiguration[Configuration.forcedKey(for: key)]
+        ?? (profileIsManaged ? providerConfiguration[key] ?? defaultValue : nil)
+    }
+    let managedAccountSlug = managed(
+      Configuration.Keys.accountSlug, default: ConfigurationDefaults.accountSlug)
+    let managedApiURL = managed(Configuration.Keys.apiURL, default: ConfigurationDefaults.apiURL)
+
+    return (managedAccountSlug != nil && managedAccountSlug != accountSlug)
+      || (managedApiURL != nil && managedApiURL != apiURL)
   }
 }
 

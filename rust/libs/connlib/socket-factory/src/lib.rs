@@ -16,7 +16,6 @@ use std::{
     task::{Context, Poll},
 };
 
-use std::any::Any;
 use std::pin::Pin;
 use tokio::io::Interest;
 
@@ -97,10 +96,7 @@ pub fn tcp(addr: SocketAddr) -> io::Result<TcpSocket> {
 
     socket.set_nodelay(true)?;
 
-    Ok(TcpSocket {
-        inner: socket,
-        backpack: None,
-    })
+    Ok(TcpSocket { inner: socket })
 }
 
 pub fn udp(std_addr: SocketAddr) -> io::Result<UdpSocket> {
@@ -192,36 +188,22 @@ fn prefer_stable_ipv6_source(_socket: &socket2::Socket) {}
 
 pub struct TcpSocket {
     inner: tokio::net::TcpSocket,
-    /// A location to store additional data with the [`TcpSocket`].
-    backpack: Option<Box<dyn Any + Send + Sync + Unpin + 'static>>,
 }
 
 impl TcpSocket {
     pub async fn connect(self, addr: SocketAddr) -> io::Result<TcpStream> {
         let tcp_stream = self.inner.connect(addr).await?;
 
-        Ok(TcpStream {
-            inner: tcp_stream,
-            _backpack: self.backpack,
-        })
+        Ok(TcpStream { inner: tcp_stream })
     }
 
     pub fn bind(&self, addr: SocketAddr) -> io::Result<()> {
         self.inner.bind(addr)
     }
-
-    /// Pack some custom data into the backpack of this [`TcpSocket`].
-    ///
-    /// The data will be carried around until the [`TcpSocket`] is dropped.
-    pub fn pack(&mut self, luggage: impl Any + Send + Sync + Unpin + 'static) {
-        self.backpack = Some(Box::new(luggage));
-    }
 }
 
 pub struct TcpStream {
     inner: tokio::net::TcpStream,
-    /// A location to store additional data with the [`TcpStream`].
-    _backpack: Option<Box<dyn Any + Send + Sync + Unpin + 'static>>,
 }
 
 impl tokio::io::AsyncWrite for TcpStream {
@@ -269,6 +251,13 @@ impl std::os::fd::AsFd for TcpSocket {
     }
 }
 
+#[cfg(windows)]
+impl std::os::windows::io::AsRawSocket for TcpSocket {
+    fn as_raw_socket(&self) -> std::os::windows::io::RawSocket {
+        self.inner.as_raw_socket()
+    }
+}
+
 pub struct UdpSocket {
     inner: tokio::net::UdpSocket,
     state: quinn_udp::UdpSocketState,
@@ -285,7 +274,7 @@ pub struct PerfUdpSocket {
     batch_histogram: opentelemetry::metrics::Histogram<u64>,
     send_retry_histogram: opentelemetry::metrics::Histogram<u64>,
     #[cfg(apple)]
-    dropped_packets: opentelemetry::metrics::Counter<u64>,
+    dropped_packets: otel_instruments::DroppedPackets,
     send_blocked_histogram: opentelemetry::metrics::Histogram<f64>,
     source_ip_resolver:
         Option<Box<dyn Fn(IpAddr) -> std::io::Result<IpAddr> + Send + Sync + 'static>>,
@@ -326,10 +315,10 @@ impl UdpSocket {
 
         PerfUdpSocket {
             pool: SocketPool::new(wildcard, recv_buf_size),
-            batch_histogram: otel_instruments::network_packets_batch_count(),
+            batch_histogram: otel_instruments::network_packet_batch_count(),
             send_retry_histogram: otel_instruments::network_retries(),
             #[cfg(apple)]
-            dropped_packets: otel_instruments::network_packet_dropped(),
+            dropped_packets: otel_instruments::DroppedPackets::new(),
             send_blocked_histogram: otel_instruments::network_send_blocked_duration(),
             source_ip_resolver: self.source_ip_resolver,
             port: self.port,
@@ -418,6 +407,10 @@ impl DatagramOut {
 }
 
 impl PerfUdpSocket {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     /// Receives a batch of datagrams from whichever of our sockets becomes ready first.
     pub async fn recv_from(&self) -> Result<DatagramBatch> {
         let batch = std::future::poll_fn(|cx| self.pool.poll_recv(cx)).await?;
@@ -579,16 +572,12 @@ impl PerfUdpSocket {
                 #[cfg(apple)]
                 Err(e) if socket.connected && is_icmp_unreachable(&e) => {
                     self.record_send_retries(attempt);
-                    self.dropped_packets.add(
+                    self.dropped_packets.record(
+                        otel_instruments::Interface::Udp(dst),
+                        otel_instruments::Direction::Transmit,
+                        otel_instruments::DropReason::DestinationUnreachable,
                         chunk.datagram_count() as u64,
-                        &[
-                            KeyValue::new("network.transport", "udp"),
-                            KeyValue::new("network.io.direction", "transmit"),
-                            KeyValue::new(
-                                "error.code",
-                                e.raw_os_error().unwrap_or_default() as i64,
-                            ),
-                        ],
+                        otel_attributes::io_error_code(&e),
                     );
                     self.record_send_blocked_duration(
                         blocked_since.take(),
@@ -741,60 +730,41 @@ impl PerfUdpSocket {
 }
 
 impl UdpSocket {
-    /// Performs a single request-response handshake with the specified destination socket address.
+    /// Connects this socket to `dst`, so it only receives datagrams from `dst`.
     ///
-    /// This consumes `self` because we want to enforce that we only receive a single message on this socket.
-    /// UDP is stateless and therefore, anybody can just send a packet to the destination.
-    ///
-    /// To simulate a handshake, we therefore only wait for a single message arriving on this socket,
-    /// after that, we discard it, freeing up the used source port.
-    ///
-    /// This is similar to the `connect` functionality but that one doesn't seem to work reliably in a cross-platform way.
-    pub async fn handshake<const BUF_SIZE: usize>(
-        self,
-        dst: SocketAddr,
-        payload: &[u8],
-    ) -> io::Result<Vec<u8>> {
-        let src_ip = self
-            .source_ip_resolver
-            .as_ref()
-            .map(|resolve| resolve(dst.ip()))
-            .transpose()?;
+    /// With a source IP resolver, the socket is re-created on the resolved source IP before it connects:
+    /// `connect` would otherwise bind the source that the routing table selects, which may be our own tunnel.
+    pub async fn connect(self, dst: SocketAddr) -> io::Result<ConnectedUdpSocket> {
+        let inner = match self.source_ip_resolver.as_ref() {
+            Some(resolve) => {
+                let src = SocketAddr::new(resolve(dst.ip())?, self.port);
+                drop(self.inner);
 
-        // A plain `send_to` cannot carry a source IP; sending via [`quinn_udp`] pins the
-        // resolved source through a control message, like all other sends on our sockets.
-        let state = &self.state;
-        let transmit = Transmit {
-            destination: dst,
-            ecn: None,
-            contents: payload,
-            segment_size: None,
-            src_ip,
+                udp(src)?.inner
+            }
+            None => self.inner,
         };
 
-        // A `Transmit` without a `segment_size` is a single datagram, so a successful send is complete.
-        let _ = self
-            .inner
-            .async_io(Interest::WRITABLE, || {
-                state.try_send(UdpSockRef::from(&self.inner), &transmit)
-            })
-            .await?;
+        inner.connect(dst).await?;
 
-        let mut buffer = vec![0u8; BUF_SIZE];
+        Ok(ConnectedUdpSocket { inner })
+    }
+}
 
-        let (num_received, sender) = self.inner.recv_from(&mut buffer).await?;
+/// A [`UdpSocket`] connected to a single remote address.
+pub struct ConnectedUdpSocket {
+    inner: tokio::net::UdpSocket,
+}
 
-        // Even though scopes are technically important for link-local IPv6 addresses, they can be ignored for our purposes.
-        // We only want to ensure that the reply is from the expected source after we have already received the packet.
-        if !is_equal_modulo_scope_for_ipv6_link_local(dst, sender) {
-            return Err(io::Error::other(format!(
-                "Unexpected reply source: {sender}; expected: {dst}"
-            )));
-        }
+impl ConnectedUdpSocket {
+    pub async fn send(&self, payload: &[u8]) -> io::Result<()> {
+        self.inner.send(payload).await?;
 
-        buffer.truncate(num_received);
+        Ok(())
+    }
 
-        Ok(buffer)
+    pub async fn recv(&self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.recv(buf).await
     }
 }
 
@@ -817,22 +787,6 @@ pub(crate) fn apply_buffer_size(
             Err(_) if size > FLOOR => size /= 2,
             Err(e) => return Err(e),
         }
-    }
-}
-
-/// Compares the two [`SocketAddr`]s for equality, ignored IPv6 scopes for link-local addresses.
-fn is_equal_modulo_scope_for_ipv6_link_local(expected: SocketAddr, actual: SocketAddr) -> bool {
-    match (expected, actual) {
-        (SocketAddr::V6(expected), SocketAddr::V6(mut actual))
-            if expected.scope_id() == 0 && actual.ip().is_unicast_link_local() =>
-        {
-            actual.set_scope_id(0);
-
-            expected == actual
-        }
-        (SocketAddr::V4(expected), SocketAddr::V4(actual)) => expected == actual,
-        (SocketAddr::V6(expected), SocketAddr::V6(actual)) => expected == actual,
-        (SocketAddr::V6(_), SocketAddr::V4(_)) | (SocketAddr::V4(_), SocketAddr::V6(_)) => false,
     }
 }
 
@@ -1393,24 +1347,6 @@ mod tests {
         let mut batch = DatagramBatch::new(buffers, metas, 0, 2);
 
         assert_eq!(packets(&mut batch), [b"foobar1"]);
-    }
-
-    #[test]
-    fn scopes_are_ignored_for_link_local_addresses() {
-        let left = SocketAddr::V6(SocketAddrV6::new(
-            Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0),
-            1000,
-            0,
-            0,
-        ));
-        let right = SocketAddr::V6(SocketAddrV6::new(
-            Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0),
-            1000,
-            0,
-            42,
-        ));
-
-        assert!(is_equal_modulo_scope_for_ipv6_link_local(left, right))
     }
 
     #[test]

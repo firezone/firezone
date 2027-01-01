@@ -1,7 +1,6 @@
 defmodule Portal.Telemetry.OtelBanditTest do
   use ExUnit.Case, async: true
 
-
   alias Portal.Telemetry.OtelBandit
 
   defmodule ClosedSocketAdapter do

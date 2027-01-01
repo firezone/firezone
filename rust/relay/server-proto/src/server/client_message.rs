@@ -103,6 +103,16 @@ impl ClientMessage<'_> {
             ClientMessage::CreatePermission(request) => request.username(),
         }
     }
+
+    pub fn message_integrity(&self) -> Option<&MessageIntegrity> {
+        match self {
+            ClientMessage::ChannelData(_) | ClientMessage::Binding(_) => None,
+            ClientMessage::Allocate(request) => request.message_integrity(),
+            ClientMessage::Refresh(request) => request.message_integrity(),
+            ClientMessage::ChannelBind(request) => request.message_integrity(),
+            ClientMessage::CreatePermission(request) => request.message_integrity(),
+        }
+    }
 }
 
 #[derive(Debug)]

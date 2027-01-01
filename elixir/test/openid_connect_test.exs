@@ -609,8 +609,7 @@ defmodule OpenIDConnectTest do
       token = sign_token(jwk, claims)
 
       assert verify(config, token) ==
-               {:error,
-                {:invalid_jwt, "invalid iss claim: token was issued by another provider"}}
+               {:error, {:invalid_jwt, "invalid iss claim: token was issued by another provider"}}
     end
 
     test "accepts Google's documented legacy issuer" do
@@ -648,8 +647,7 @@ defmodule OpenIDConnectTest do
       token = sign_token(jwk, claims)
 
       assert verify(config, token) ==
-               {:error,
-                {:invalid_jwt, "invalid iss claim: token was issued by another provider"}}
+               {:error, {:invalid_jwt, "invalid iss claim: token was issued by another provider"}}
     end
 
     test "rejects a literal Microsoft tenant issuer template" do
@@ -663,8 +661,7 @@ defmodule OpenIDConnectTest do
       token = sign_token(jwk, claims)
 
       assert verify(config, token) ==
-               {:error,
-                {:invalid_jwt, "invalid iss claim: token was issued by another provider"}}
+               {:error, {:invalid_jwt, "invalid iss claim: token was issued by another provider"}}
     end
 
     test "accepts an exact concrete issuer when the token also contains tid" do
@@ -703,8 +700,7 @@ defmodule OpenIDConnectTest do
 
       assert verify(config, mismatched_nonce_token, nonce: "expected-nonce") ==
                {:error,
-                {:invalid_jwt,
-                 "invalid nonce claim: does not match the authorization request"}}
+                {:invalid_jwt, "invalid nonce claim: does not match the authorization request"}}
     end
 
     test "returns claims when aud claim is a list containing client_id" do

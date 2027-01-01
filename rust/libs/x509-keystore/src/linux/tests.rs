@@ -14,6 +14,10 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_ASN1, RSA_PKCS1_2048_8192_SHA256, RSA_PSS_2048_8192_SHA256,
+    UnparsedPublicKey, VerificationAlgorithm,
+};
 use cryptoki::{
     context::{CInitializeArgs, CInitializeFlags, Pkcs11},
     mechanism::Mechanism,
@@ -21,10 +25,6 @@ use cryptoki::{
     session::{Session, UserType},
     slot::Slot,
     types::{AuthPin, Ulong},
-};
-use ring::signature::{
-    ECDSA_P256_SHA256_ASN1, RSA_PKCS1_2048_8192_SHA256, RSA_PSS_2048_8192_SHA256,
-    UnparsedPublicKey, VerificationAlgorithm,
 };
 use rustls::SignatureAlgorithm;
 use secrecy::ExposeSecret as _;
@@ -563,7 +563,7 @@ fn assert_signs_every_advertised_scheme(identity: &Identity, certificate: &[u8])
     }
 }
 
-/// Returns the `ring` algorithm that verifies signatures made with `scheme`.
+/// Returns the `aws-lc-rs` algorithm that verifies signatures made with `scheme`.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "the tests only ever ask for a scheme `signature_schemes` advertises"
@@ -573,7 +573,7 @@ fn verification_algorithm(scheme: SignatureScheme) -> &'static dyn VerificationA
         SignatureScheme::RSA_PSS_SHA256 => &RSA_PSS_2048_8192_SHA256,
         SignatureScheme::RSA_PKCS1_SHA256 => &RSA_PKCS1_2048_8192_SHA256,
         SignatureScheme::ECDSA_NISTP256_SHA256 => &ECDSA_P256_SHA256_ASN1,
-        unexpected => panic!("no `ring` verifier for {unexpected:?}"),
+        unexpected => panic!("no `aws-lc-rs` verifier for {unexpected:?}"),
     }
 }
 

@@ -32,7 +32,9 @@ defmodule PortalWeb.Components.Form do
         </span>
         <span
           aria-hidden="true"
-          class={button_style("primary") ++ button_size("md") ++ ["shrink-0 group-hover:bg-brand-dark"]}
+          class={
+            button_style("primary") ++ button_size("md") ++ ["shrink-0 group-hover:bg-brand-dark"]
+          }
         >
           Browse
         </span>
@@ -65,9 +67,13 @@ defmodule PortalWeb.Components.Form do
             class="shrink-0"
           />
         </div>
-        <Core.error :for={error <- upload_errors(@upload, entry)} role="alert">{@error_message.(error)}</Core.error>
+        <Core.error :for={error <- upload_errors(@upload, entry)} role="alert">
+          {@error_message.(error)}
+        </Core.error>
       </div>
-      <Core.error :for={error <- upload_errors(@upload)} role="alert">{@error_message.(error)}</Core.error>
+      <Core.error :for={error <- upload_errors(@upload)} role="alert">
+        {@error_message.(error)}
+      </Core.error>
       <Core.error :for={error <- @errors}>{error}</Core.error>
     </div>
     """
@@ -416,7 +422,8 @@ defmodule PortalWeb.Components.Form do
             "outline-none transition-colors",
             "focus:ring-1",
             "disabled:opacity-40 disabled:cursor-not-allowed",
-            @errors == [] && "border-input-border focus:border-border-focus focus:ring-border-focus/30",
+            @errors == [] &&
+              "border-input-border focus:border-border-focus focus:ring-border-focus/30",
             @errors != [] && "border-error focus:border-error focus:ring-error/30",
             @suffix && "rounded-r-none",
             @class
@@ -796,7 +803,11 @@ defmodule PortalWeb.Components.Form do
 
   def button(%{href: _} = assigns) do
     ~H"""
-    <Navigation.link class={button_style(@style) ++ button_size(@size) ++ [@class]} href={@href} {@rest}>
+    <Navigation.link
+      class={button_style(@style) ++ button_size(@size) ++ [@class]}
+      href={@href}
+      {@rest}
+    >
       <Core.icon :if={@icon} name={@icon} class={icon_size(@size)} />
       {render_slot(@inner_block)}
     </Navigation.link>
@@ -805,7 +816,11 @@ defmodule PortalWeb.Components.Form do
 
   def button(%{navigate: _} = assigns) do
     ~H"""
-    <Navigation.link class={button_style(@style) ++ button_size(@size) ++ [@class]} navigate={@navigate} {@rest}>
+    <Navigation.link
+      class={button_style(@style) ++ button_size(@size) ++ [@class]}
+      navigate={@navigate}
+      {@rest}
+    >
       <Core.icon :if={@icon} name={@icon} class={icon_size(@size)} />
       {render_slot(@inner_block)}
     </Navigation.link>
@@ -814,7 +829,11 @@ defmodule PortalWeb.Components.Form do
 
   def button(%{patch: _} = assigns) do
     ~H"""
-    <Navigation.link class={button_style(@style) ++ button_size(@size) ++ [@class]} patch={@patch} {@rest}>
+    <Navigation.link
+      class={button_style(@style) ++ button_size(@size) ++ [@class]}
+      patch={@patch}
+      {@rest}
+    >
       <Core.icon :if={@icon} name={@icon} class={icon_size(@size)} />
       {render_slot(@inner_block)}
     </Navigation.link>
@@ -849,7 +868,11 @@ defmodule PortalWeb.Components.Form do
       <Form.icon_button icon="ri-close-line" title="Close (Esc)" phx-click="close_panel" size="sm" class="shrink-0" />
   """
   attr :icon, :string, required: true, doc: "The remix icon name"
-  attr :title, :string, default: nil, doc: "Tooltip shown on hover (recommended for accessibility)"
+
+  attr :title, :string,
+    default: nil,
+    doc: "Tooltip shown on hover (recommended for accessibility)"
+
   attr :style, :string, default: nil, doc: "Visual style: nil (ghost) | \"outline\""
   attr :size, :string, default: "md", doc: "Button size: xs | sm | md | lg | xl"
   attr :class, :string, default: "", doc: "Extra CSS classes (e.g. shrink-0)"
@@ -860,7 +883,9 @@ defmodule PortalWeb.Components.Form do
     <button
       type="button"
       class={
-        ["flex items-center justify-center rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"] ++
+        [
+          "flex items-center justify-center rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+        ] ++
           icon_button_container_size(@size) ++
           icon_button_style(@style) ++
           [@class]
@@ -958,8 +983,7 @@ defmodule PortalWeb.Components.Form do
   attr :icon, :string, default: nil
   attr :class, :string, default: ""
 
-  attr :rest, :global,
-    include: ~w(disabled form name value navigate href patch title)
+  attr :rest, :global, include: ~w(disabled form name value navigate href patch title)
 
   slot :inner_block, required: true
 
@@ -968,6 +992,75 @@ defmodule PortalWeb.Components.Form do
     <.button type={@type} style={@style} icon={@icon} size="sm" class={@class} {@rest}>
       {render_slot(@inner_block)}
     </.button>
+    """
+  end
+
+  @doc """
+  Renders a form in a slide-over panel, with a header and a Cancel/submit footer.
+
+  The panel gets the DOM id `<id>-panel` and the form `<id>-form`.
+
+  ## Examples
+
+      <Form.form_panel
+        id="swag"
+        form={@form}
+        title="Get Firezone swag"
+        submit_label="Send request"
+        close_event="close_swag"
+        phx-change="change_swag"
+        phx-submit="submit_swag"
+      >
+        <Form.input field={@form[:name]} label="Full name" />
+      </Form.form_panel>
+  """
+  attr :id, :string, required: true
+  attr :form, :any, required: true, doc: "The panel is closed while this is nil"
+  attr :title, :string, required: true
+  attr :submit_label, :string, required: true
+  attr :submit_disabled, :boolean, default: false
+  attr :close_event, :string, required: true
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  def form_panel(assigns) do
+    ~H"""
+    <div
+      id={"#{@id}-panel"}
+      class={[
+        "absolute inset-y-0 right-0 z-20",
+        "w-full lg:w-3/4 xl:w-96",
+        "flex flex-col bg-surface border-l border-border",
+        "transition-transform duration-200",
+        @form && "translate-x-0 shadow-xl",
+        is_nil(@form) && "translate-x-full"
+      ]}
+    >
+      <.form
+        :if={@form}
+        id={"#{@id}-form"}
+        for={@form}
+        class="flex flex-col h-full overflow-hidden"
+        {@rest}
+      >
+        <.panel_header title={@title} close_event={@close_event} />
+        <div class="flex-1 overflow-y-auto p-5 space-y-5">
+          <Core.flash :if={@form.errors[:base]} kind={:error_inline}>
+            {Core.translate_error(@form.errors[:base])}
+          </Core.flash>
+          {render_slot(@inner_block)}
+        </div>
+
+        <.panel_footer>
+          <.panel_footer_button type="button" phx-click={@close_event}>
+            Cancel
+          </.panel_footer_button>
+          <.panel_footer_button type="submit" style="primary" disabled={@submit_disabled}>
+            {@submit_label}
+          </.panel_footer_button>
+        </.panel_footer>
+      </.form>
+    </div>
     """
   end
 
@@ -1227,10 +1320,16 @@ defmodule PortalWeb.Components.Form do
       ]
   end
 
-  def action_button_style(nil), do: action_button_base() ++ ["text-body", "hover:text-heading", "hover:bg-raised"]
+  def action_button_style(nil),
+    do: action_button_base() ++ ["text-body", "hover:text-heading", "hover:bg-raised"]
+
   def action_button_style("info"), do: action_button_base() ++ ["text-info", "hover:bg-raised"]
-  def action_button_style("success"), do: action_button_base() ++ ["text-success", "hover:bg-raised"]
-  def action_button_style("warning"), do: action_button_base() ++ ["text-warning", "hover:bg-raised"]
+
+  def action_button_style("success"),
+    do: action_button_base() ++ ["text-success", "hover:bg-raised"]
+
+  def action_button_style("warning"),
+    do: action_button_base() ++ ["text-warning", "hover:bg-raised"]
 
   def action_button_style(style) when style in ["error", "danger"] do
     action_button_base() ++ ["text-error", "border", "border-error/20", "hover:bg-error-light"]

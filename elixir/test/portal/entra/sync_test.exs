@@ -34,11 +34,11 @@ defmodule Portal.Entra.SyncTest do
 
       executing_job(
         Portal.Entra.WebhookSync.new(%{
-            account_id: directory.account_id,
-            directory_id: directory.id,
-            resource: "user",
-            resource_id: "user-1",
-            change_type: "updated"
+          account_id: directory.account_id,
+          directory_id: directory.id,
+          resource: "user",
+          resource_id: "user-1",
+          change_type: "updated"
         })
       )
 
@@ -151,7 +151,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Verify identities created (3 total: 1 direct user + 2 group members)
       identities = Repo.all(ExternalIdentity)
@@ -242,7 +243,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Verify identities created (2 users)
       identities = Repo.all(ExternalIdentity)
@@ -311,7 +313,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       assert_received :team_read
       refute_received :team_read
@@ -364,7 +367,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       assert Repo.get_by!(Group, idp_id: "group_all").nested_group_idp_ids == ["group_gone"]
       identity = Repo.get_by!(ExternalIdentity, idp_id: "user_alice")
@@ -414,7 +418,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       assert Repo.get_by(Group, id: group.id)
       refute Repo.get_by(Membership, id: membership.id)
@@ -512,7 +517,8 @@ defmodule Portal.Entra.SyncTest do
                   "userPrincipalName" => "ghost@example.com"
                 })
               ],
-              "@odata.nextLink" => "https://graph.microsoft.com/v1.0/groups/group_child/members?page=2"
+              "@odata.nextLink" =>
+                "https://graph.microsoft.com/v1.0/groups/group_child/members?page=2"
             })
 
           true ->
@@ -520,7 +526,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       refute Repo.get_by(ExternalIdentity, idp_id: "user_ghost")
       assert Repo.all(Membership) == []
@@ -533,7 +540,11 @@ defmodule Portal.Entra.SyncTest do
       {directory_sync_client_id, auth_provider_client_id} = entra_client_ids()
 
       actor =
-        Portal.ActorFixtures.actor_fixture(account: account, name: "Old Name", email: "old@example.com")
+        Portal.ActorFixtures.actor_fixture(
+          account: account,
+          name: "Old Name",
+          email: "old@example.com"
+        )
         |> Ecto.Changeset.change(created_by_directory_id: directory.id)
         |> Repo.update!()
 
@@ -599,7 +610,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       actor = Repo.get_by!(Actor, id: actor.id)
       assert actor.name == "New Name"
@@ -730,7 +742,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       identities = Repo.all(ExternalIdentity)
       identity_emails = Enum.map(identities, & &1.email) |> Enum.sort()
@@ -745,9 +758,15 @@ defmodule Portal.Entra.SyncTest do
       directory = entra_directory_fixture(account: account, sync_all_groups: false)
       args = %{account_id: directory.account_id, directory_id: directory.id}
 
-      expect_entra_direct_assignment_sync([direct_user("user_active_123"), direct_user("user_disable_123")])
+      expect_entra_direct_assignment_sync([
+        direct_user("user_active_123"),
+        direct_user("user_disable_123")
+      ])
+
       assert :ok = perform_job(Sync, args)
-      identity = Repo.get_by!(ExternalIdentity, directory_id: directory.id, idp_id: "user_disable_123")
+
+      identity =
+        Repo.get_by!(ExternalIdentity, directory_id: directory.id, idp_id: "user_disable_123")
 
       expect_entra_direct_assignment_sync([
         direct_user("user_active_123"),
@@ -761,7 +780,11 @@ defmodule Portal.Entra.SyncTest do
       assert actor.is_disabled
       assert actor.disabled_by_directory_id == directory.id
 
-      expect_entra_direct_assignment_sync([direct_user("user_active_123"), direct_user("user_disable_123")])
+      expect_entra_direct_assignment_sync([
+        direct_user("user_active_123"),
+        direct_user("user_disable_123")
+      ])
+
       assert :ok = perform_job(Sync, args)
 
       actor = Repo.get_by!(Actor, id: identity.actor_id)
@@ -775,9 +798,16 @@ defmodule Portal.Entra.SyncTest do
       args = %{account_id: directory.account_id, directory_id: directory.id}
 
       actor =
-        Portal.ActorFixtures.actor_fixture(account: account, email: "user_disable_123@example.com")
+        Portal.ActorFixtures.actor_fixture(
+          account: account,
+          email: "user_disable_123@example.com"
+        )
 
-      expect_entra_direct_assignment_sync([direct_user("user_active_123"), direct_user("user_disable_123")])
+      expect_entra_direct_assignment_sync([
+        direct_user("user_active_123"),
+        direct_user("user_disable_123")
+      ])
+
       assert :ok = perform_job(Sync, args)
       assert Repo.get_by!(ExternalIdentity, idp_id: "user_disable_123").actor_id == actor.id
 
@@ -813,7 +843,11 @@ defmodule Portal.Entra.SyncTest do
       non_existent_id = Ecto.UUID.generate()
 
       # Should not raise an error
-      assert :ok = perform_job(Sync, %{account_id: Ecto.UUID.generate(), directory_id: non_existent_id})
+      assert :ok =
+               perform_job(Sync, %{
+                 account_id: Ecto.UUID.generate(),
+                 directory_id: non_existent_id
+               })
 
       # No data should be created
       assert Repo.all(ExternalIdentity) == []
@@ -836,7 +870,8 @@ defmodule Portal.Entra.SyncTest do
       directory = entra_directory_fixture(account: account, is_disabled: true)
 
       # Should not perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # No data should be created
       assert Repo.all(ExternalIdentity) == []
@@ -854,7 +889,8 @@ defmodule Portal.Entra.SyncTest do
       directory = entra_directory_fixture(account: account)
 
       # Should not perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # No data should be created
       assert Repo.all(ExternalIdentity) == []
@@ -887,7 +923,7 @@ defmodule Portal.Entra.SyncTest do
           idp_id: "old_user_123",
           directory_id: directory.id,
           email: "old@example.com",
-          name: "Old User",
+          name: "Old User"
         })
 
       # Mock successful sync with a different user
@@ -933,7 +969,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Old identity should be deleted
       refute Repo.get_by(ExternalIdentity, id: old_identity.id)
@@ -959,7 +996,7 @@ defmodule Portal.Entra.SyncTest do
           directory_id: directory.id,
           idp_id: "old_group_123",
           name: "Old Group",
-          type: :static,
+          type: :static
         })
 
       # Mock successful sync with a different group
@@ -984,7 +1021,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Old group should be deleted
       refute Repo.get_by(Group, id: old_group.id)
@@ -1042,7 +1080,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Only the user identity should be created
       identities = Repo.all(ExternalIdentity)
@@ -1114,7 +1153,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Identity should use userPrincipalName as email
       identities = Repo.all(ExternalIdentity)
@@ -1196,7 +1236,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Only the successful user should be synced
       identities = Repo.all(ExternalIdentity)
@@ -1231,7 +1272,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Error state should be cleared
       updated_directory = Repo.get(Portal.Entra.Directory, directory.id)
@@ -1408,7 +1450,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       assert_received :members_read
       refute_received :members_read
@@ -1536,7 +1579,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Verify both service principals were looked up
       lookups = receive_all_messages(:service_principal_lookup)
@@ -1667,7 +1711,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Verify BOTH groups were created
       groups = Repo.all(Group)
@@ -1775,7 +1820,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # Verify user from auth provider was synced
       identities = Repo.all(ExternalIdentity)
@@ -1832,7 +1878,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Perform sync - should complete successfully with no data
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # No identities should be created
       assert Repo.all(ExternalIdentity) == []
@@ -1950,7 +1997,8 @@ defmodule Portal.Entra.SyncTest do
       end)
 
       # Should complete successfully even though auth provider app is not found
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       # User should be synced from directory sync app
       identities = Repo.all(ExternalIdentity)
@@ -2059,7 +2107,9 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+
       assert Repo.all(ExternalIdentity) == []
     end
 
@@ -2662,7 +2712,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       assert Repo.get_by!(Portal.Policy, account_id: account.id, id: policy.id).group_id ==
                group.id
@@ -2742,7 +2793,8 @@ defmodule Portal.Entra.SyncTest do
         end
       end)
 
-      assert :ok = perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
+      assert :ok =
+               perform_job(Sync, %{account_id: directory.account_id, directory_id: directory.id})
 
       identity = Repo.get_by!(ExternalIdentity, idp_id: "user_123")
       assert [_] = Repo.all_by(Membership, actor_id: identity.actor_id)
@@ -2988,7 +3040,9 @@ defmodule Portal.Entra.SyncTest do
                  stale_attrs
                )
 
-      identity_after_stale = Repo.get_by!(ExternalIdentity, id: identity.id, account_id: account.id)
+      identity_after_stale =
+        Repo.get_by!(ExternalIdentity, id: identity.id, account_id: account.id)
+
       assert identity_after_stale.email == "old@example.com"
 
       sync_state_after_stale =
@@ -3007,7 +3061,9 @@ defmodule Portal.Entra.SyncTest do
                  fresh_attrs
                )
 
-      identity_after_fresh = Repo.get_by!(ExternalIdentity, id: identity.id, account_id: account.id)
+      identity_after_fresh =
+        Repo.get_by!(ExternalIdentity, id: identity.id, account_id: account.id)
+
       assert identity_after_fresh.email == "fresh@example.com"
 
       sync_state_after_fresh =
@@ -3109,10 +3165,22 @@ defmodule Portal.Entra.SyncTest do
       # the row; the second must still advance its sync state to the run's
       # watermark so the later cleanup pass does not delete it.
       assert {:ok, _} =
-               Database.batch_upsert_identities(account.id, issuer, directory.id, synced_at, attrs)
+               Database.batch_upsert_identities(
+                 account.id,
+                 issuer,
+                 directory.id,
+                 synced_at,
+                 attrs
+               )
 
       assert {:ok, _} =
-               Database.batch_upsert_identities(account.id, issuer, directory.id, synced_at, attrs)
+               Database.batch_upsert_identities(
+                 account.id,
+                 issuer,
+                 directory.id,
+                 synced_at,
+                 attrs
+               )
 
       sync_state =
         Repo.get_by!(Portal.ExternalIdentitySyncState, external_identity_id: stale_identity.id)
@@ -3139,17 +3207,23 @@ defmodule Portal.Entra.SyncTest do
       assert auth_identity.directory_id == nil
 
       assert {:ok, %{upserted_identities: 1}} =
-               Database.batch_upsert_identities(account.id, issuer, directory.id, DateTime.utc_now(), [
-                 %{
-                   idp_id: "subject-1",
-                   email: "oidc@example.com",
-                   name: "OIDC User",
-                   given_name: "OIDC",
-                   family_name: "User",
-                   preferred_username: "oidc@example.com",
-                   profile: nil
-                 }
-               ])
+               Database.batch_upsert_identities(
+                 account.id,
+                 issuer,
+                 directory.id,
+                 DateTime.utc_now(),
+                 [
+                   %{
+                     idp_id: "subject-1",
+                     email: "oidc@example.com",
+                     name: "OIDC User",
+                     given_name: "OIDC",
+                     family_name: "User",
+                     preferred_username: "oidc@example.com",
+                     profile: nil
+                   }
+                 ]
+               )
 
       identities =
         from(ei in ExternalIdentity,
@@ -3185,26 +3259,32 @@ defmodule Portal.Entra.SyncTest do
       # Both resolve to the same actor and directory slot, which cannot be
       # represented, so we let it surface as an error rather than corrupt state.
       assert {:error, %Postgrex.Error{postgres: %{code: :cardinality_violation}}} =
-               Database.batch_upsert_identities(account.id, issuer, directory.id, DateTime.utc_now(), [
-                 %{
-                   idp_id: "old-object-id",
-                   email: "renamed@example.com",
-                   name: "Old",
-                   given_name: "Old",
-                   family_name: "User",
-                   preferred_username: "renamed@example.com",
-                   profile: nil
-                 },
-                 %{
-                   idp_id: "new-object-id",
-                   email: "swap@example.com",
-                   name: "New",
-                   given_name: "New",
-                   family_name: "User",
-                   preferred_username: "swap@example.com",
-                   profile: nil
-                 }
-               ])
+               Database.batch_upsert_identities(
+                 account.id,
+                 issuer,
+                 directory.id,
+                 DateTime.utc_now(),
+                 [
+                   %{
+                     idp_id: "old-object-id",
+                     email: "renamed@example.com",
+                     name: "Old",
+                     given_name: "Old",
+                     family_name: "User",
+                     preferred_username: "renamed@example.com",
+                     profile: nil
+                   },
+                   %{
+                     idp_id: "new-object-id",
+                     email: "swap@example.com",
+                     name: "New",
+                     given_name: "New",
+                     family_name: "User",
+                     preferred_username: "swap@example.com",
+                     profile: nil
+                   }
+                 ]
+               )
     end
 
     test "identity upsert updates issuer when a directory is reverified against a new tenant" do

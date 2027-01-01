@@ -34,11 +34,12 @@ impl DohTestServer {
         let mut roots = RootCertStore::empty();
         roots.add(certificate.clone())?;
 
-        let mut tls_config =
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()?
-                .with_no_client_auth()
-                .with_single_cert(vec![certificate.clone()], key.into())?;
+        let mut tls_config = ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.clone()], key.into())?;
         tls_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -96,7 +97,7 @@ fn handle(request: Request<Incoming>, answer: Ipv4Addr) -> Response<Full<Bytes>>
     let message = ResponseBuilder::for_query(&query, ResponseCode::NOERROR)
         .with_records(record)
         .build()
-        .into_bytes(u16::MAX);
+        .into_tcp_bytes();
 
     let mut response = Response::new(Full::new(Bytes::from(message)));
     response.headers_mut().insert(

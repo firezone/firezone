@@ -43,6 +43,7 @@ config :req,
   default_options: [plugins: [Portal.Req.SSRFProtection]]
 
 config :portal, Portal.OAuth.ClientMetadata,
+  icon_timeout: :timer.seconds(5),
   req_opts: [],
   ssrf_protection_opts: []
 
@@ -55,6 +56,8 @@ config :portal, run_manual_migrations: false
 
 config :portal, data_residency_region: :on_prem
 config :portal, slug_registry_table_url: nil
+config :portal, device_ca_key_storage: :db, device_ca_key_vault_url: nil
+config :portal, okta_key_storage: :db, customer_key_vault_url: nil
 config :portal, region_transfer_outbox_url: nil, region_transfer_inbox_url: nil
 config :portal, avatars_container_url: nil
 
@@ -128,7 +131,6 @@ config :portal, Portal.ChangeLogs.Consumer,
     oidc_auth_providers
     email_otp_auth_providers
     userpass_auth_providers
-    x509_auth_providers
     entra_directories
     okta_directories
     google_directories
@@ -181,6 +183,7 @@ config :portal, Portal.Changes.Consumer,
   table_subscriptions: ~w[
     accounts
     account_slugs
+    metrics_rules
     actors
     groups
     memberships
@@ -199,7 +202,6 @@ config :portal, Portal.Changes.Consumer,
     oidc_auth_providers
     email_otp_auth_providers
     userpass_auth_providers
-    x509_auth_providers
     entra_directories
     okta_directories
     google_directories
@@ -218,6 +220,8 @@ config :portal, Portal.Changes.Consumer,
     relay_tokens
     portal_sessions
     trust_anchor_certificates
+    component_releases
+    os_releases
   ],
   # Allow up to 60 seconds of lag before alerting
   warning_threshold: :timer.seconds(60),
@@ -230,8 +234,10 @@ config :portal, Portal.Changes.Consumer,
   batch_size: 500
 
 config :portal, Portal.Tokens,
-  key_base: "5OVYJ83AcoQcPmdKNksuBhJFBhjHD1uUa9mDOHV/6EIdBQ6pXksIhkVeWIzFk5S2",
-  salt: "t01wa0K4lUd7mKa0HAtZdE+jFOPDDej2"
+  keys: [
+    {"5OVYJ83AcoQcPmdKNksuBhJFBhjHD1uUa9mDOHV/6EIdBQ6pXksIhkVeWIzFk5S2",
+     "t01wa0K4lUd7mKa0HAtZdE+jFOPDDej2"}
+  ]
 
 config :portal, Portal.Telemetry,
   metrics_reporter: nil,
@@ -287,6 +293,13 @@ config :portal, Portal.Avatars.Picture,
 config :portal, Portal.Avatars.Storage,
   req_opts: [
     receive_timeout: 15_000,
+    retry: :transient
+  ]
+
+config :portal, Portal.Azure.KeyVault,
+  req_opts: [
+    connect_options: [timeout: 2_000],
+    receive_timeout: 10_000,
     retry: :transient
   ]
 
@@ -504,12 +517,9 @@ config :portal, Portal.Crl.Sync, req_opts: []
 
 config :portal, Portal.Ocsp.Sync, req_opts: []
 
-config :portal, Portal.OSReleases, reload_every: :timer.minutes(10)
 config :portal, Portal.OSReleases.Sync, req_opts: []
 
-config :portal, Portal.ComponentVersions,
-  firezone_releases_url: "https://www.firezone.dev/api/releases",
-  fetch_from_url: true,
+config :portal, Portal.ComponentReleases,
   versions: [
     apple: "1.5.14",
     android: "1.5.9",
@@ -605,6 +615,11 @@ config :portal,
   flow_logs_api_url: nil,
   flow_logs_upload_interval_secs: 60
 
+config :portal,
+  otlp_metrics_ingest_url: nil,
+  otlp_metrics_export_interval_secs: 60,
+  otel_ingest_jwt_private_key: nil
+
 config :portal, country_code_blocklist: []
 
 config :portal, PortalWeb.Plugs.PutSecurityHeaders,
@@ -685,6 +700,14 @@ config :portal, PortalAPI.Plugs.MCPRateLimit,
 config :portal, PortalAPI.Sockets.RateLimit,
   refill_rate: 1,
   capacity: 1
+
+# Device certificates per token and per account. Each one is a Key Vault signature, and the
+# vault's limit is shared by every account in the region. A device asks about every two months.
+config :portal, PortalAPI.DeviceCertificateController,
+  token_refill_rate: 1,
+  token_capacity: 60,
+  account_refill_rate: 20,
+  account_capacity: 600
 
 # Flow-log requests per source IP, checked before the ingest token. Uploaders
 # send one request per policy authorization, so a Gateway serving many clients,

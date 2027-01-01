@@ -21,11 +21,24 @@ defmodule PortalAPI.GatewayController do
         type: :string,
         example: "00000000-0000-0000-0000-000000000000"
       ],
-      limit: [in: :query, description: "Limit Gateways returned", schema: PortalAPI.Pagination.limit_schema(), example: 10],
+      limit: [
+        in: :query,
+        description: "Limit Gateways returned",
+        schema: PortalAPI.Pagination.limit_schema(),
+        example: 10
+      ],
       page_cursor: [in: :query, description: "Next/Prev page cursor", type: :string],
       name: [in: :query, description: "Filter to the Gateway with this exact name", type: :string],
-      ipv4: [in: :query, description: "Filter to the Gateway with this exact tunnel IPv4 address", type: :string],
-      ipv6: [in: :query, description: "Filter to the Gateway with this exact tunnel IPv6 address", type: :string]
+      ipv4: [
+        in: :query,
+        description: "Filter to the Gateway with this exact tunnel IPv4 address",
+        type: :string
+      ],
+      ipv6: [
+        in: :query,
+        description: "Filter to the Gateway with this exact tunnel IPv6 address",
+        type: :string
+      ]
     ],
     responses:
       [ok: {"Gateway Response", "application/json", PortalAPI.Schemas.Gateway.ListResponse}] ++
@@ -137,6 +150,7 @@ defmodule PortalAPI.GatewayController do
   @spec create(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def create(conn, %{"site_id" => site_id} = params) do
     subject = conn.assigns.subject
+
     name =
       case params do
         %{"gateway" => %{"name" => name}} -> name
@@ -425,7 +439,7 @@ defmodule PortalAPI.GatewayController do
       end
     end
 
-    # Mirrors PortalWeb.Live.Sites.Database.rename_gateway/3. Safe.update/1
+    # Mirrors Portal.Devices.rename_gateway/3. Safe.update/1
     # re-applies Device.changeset/1 centrally regardless of this bypass,
     # but that's fine - :firezone_id is only required for :client devices
     # (a gateway legitimately has none until first connect).

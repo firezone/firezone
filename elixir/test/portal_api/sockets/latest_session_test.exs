@@ -72,6 +72,15 @@ defmodule PortalAPI.Sockets.LatestSessionTest do
       device = Repo.get_by!(Portal.Device, account_id: client.account_id, id: client.id)
       assert is_nil(device.token_id)
     end
+
+    test "raises instead of reporting sessions as revoked when the write is rejected", %{
+      client: client,
+      token: token
+    } do
+      entry = client |> attested_entry(token) |> Map.put(:version, <<0>>)
+
+      assert_raise Postgrex.Error, fn -> upsert(entry) end
+    end
   end
 
   describe "device actors" do

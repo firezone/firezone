@@ -15,6 +15,67 @@ defmodule PortalWeb.UserpassControllerTest do
     {:ok, account: account, provider: provider, password_hash: password_hash}
   end
 
+  describe "sign_in/2 to confirm a sensitive change" do
+    setup %{account: account, provider: provider, password_hash: password_hash, conn: conn} do
+      actor =
+        actor_fixture(type: :account_admin_user, account: account, password_hash: password_hash)
+
+      conn = authorize_conn_with_provider(conn, actor, provider)
+      [previous_session] = Portal.Repo.all(Portal.PortalSession)
+
+      %{actor: actor, conn: conn, previous_session: previous_session}
+    end
+
+    test "replaces the session and returns to the change", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      actor: actor,
+      previous_session: previous_session
+    } do
+      redirect_to = ~p"/#{account}/settings/dns/edit"
+
+      conn =
+        post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{
+          "userpass" => %{"idp_id" => actor.email, "secret" => @password},
+          "as" => "reauth",
+          "redirect_to" => redirect_to
+        })
+
+      assert redirected_to(conn) == redirect_to
+      assert [session] = Portal.Repo.all(Portal.PortalSession)
+      assert session.id != previous_session.id
+      assert session.actor_id == actor.id
+      assert conn.resp_cookies["sess_#{account.id}"].value
+    end
+
+    test "refuses another admin", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      password_hash: password_hash,
+      previous_session: previous_session
+    } do
+      other =
+        actor_fixture(type: :account_admin_user, account: account, password_hash: password_hash)
+
+      redirect_to = ~p"/#{account}/settings/dns/edit"
+
+      conn =
+        post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{
+          "userpass" => %{"idp_id" => other.email, "secret" => @password},
+          "as" => "reauth",
+          "redirect_to" => redirect_to
+        })
+
+      assert redirected_to(conn) ==
+               ~p"/#{account.id}/sign_in?#{%{"as" => "reauth", "redirect_to" => redirect_to}}"
+
+      assert flash(conn, :error) == PortalWeb.Reauthentication.actor_mismatch_message()
+      assert Portal.Repo.all(Portal.PortalSession) == [previous_session]
+    end
+  end
+
   describe "sign_in/2" do
     test "redirects with error when account does not exist", %{conn: conn} do
       conn =
@@ -228,6 +289,48 @@ defmodule PortalWeb.UserpassControllerTest do
 
       assert conn.status == 200
       assert conn.resp_body =~ "client_redirect"
+    end
+
+    test "a gui-client sign-in with a nonce hash gives a token that needs the nonce", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      password_hash: password_hash
+    } do
+      actor = actor_fixture(account: account, password_hash: password_hash)
+
+      conn =
+        post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{
+          "userpass" => %{"idp_id" => actor.email, "secret" => @password},
+          "as" => "gui-client",
+          "state" => "test-state",
+          "nonce_hash" => Portal.Crypto.hash(:sha256, "test-nonce")
+        })
+
+      fragment = client_auth_fragment(conn)
+      context = Portal.SubjectFixtures.build_context(type: :client)
+
+      assert {:ok, _token} = Portal.Authentication.use_token("test-nonce" <> fragment, context)
+      assert {:error, :invalid_token} = Portal.Authentication.use_token(fragment, context)
+    end
+
+    test "rejects a gui-client sign-in without a nonce", %{
+      conn: conn,
+      account: account,
+      provider: provider,
+      password_hash: password_hash
+    } do
+      actor = actor_fixture(account: account, password_hash: password_hash)
+
+      conn =
+        post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{
+          "userpass" => %{"idp_id" => actor.email, "secret" => @password},
+          "as" => "gui-client",
+          "state" => "test-state"
+        })
+
+      refute conn.status == 200 and conn.resp_body =~ "client_redirect"
+      refute Repo.exists?(Portal.DeviceToken)
     end
 
     test "successfully authenticates admin user in headless-client context", %{
@@ -475,7 +578,9 @@ defmodule PortalWeb.UserpassControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects GUI client sign-in when provider context is portal_only", %{
@@ -500,7 +605,9 @@ defmodule PortalWeb.UserpassControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
 
     test "rejects headless client sign-in when provider context is portal_only", %{
@@ -524,7 +631,9 @@ defmodule PortalWeb.UserpassControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/#{account.id}"
-      assert flash(conn, :error) == "This authentication method is not available for your sign-in context."
+
+      assert flash(conn, :error) ==
+               "This authentication method is not available for your sign-in context."
     end
   end
 
@@ -551,7 +660,8 @@ defmodule PortalWeb.UserpassControllerTest do
       account: account,
       provider: provider
     } do
-      conn = post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{"userpass" => "abc"})
+      conn =
+        post(conn, ~p"/#{account.id}/sign_in/userpass/#{provider.id}", %{"userpass" => "abc"})
 
       assert redirected_to(conn) =~ account.id
     end
@@ -729,7 +839,9 @@ defmodule PortalWeb.UserpassControllerTest do
       assert redirected_to(sign_in.(conn, other.email, @password)) =~ "/sites"
 
       other_account = account_fixture()
-      other_provider = userpass_provider_fixture(account: other_account, context: :clients_and_portal)
+
+      other_provider =
+        userpass_provider_fixture(account: other_account, context: :clients_and_portal)
 
       conn =
         post(conn, ~p"/#{other_account.id}/sign_in/userpass/#{other_provider.id}", %{

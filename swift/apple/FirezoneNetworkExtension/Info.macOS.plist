@@ -38,11 +38,11 @@
   <key>NetworkExtension</key>
   <dict>
     <key>NEMachServiceName</key>
-    <string>$(APP_GROUP_ID)</string>
+    <string>$(APP_GROUP_ID).network-extension.$(CURRENT_PROJECT_VERSION)</string>
     <key>NEProviderClasses</key>
     <dict>
       <key>com.apple.networkextension.packet-tunnel</key>
-      <string>$(PRODUCT_MODULE_NAME).PacketTunnelProvider</string>
+      <string>$(PRODUCT_MODULE_NAME).SystemPacketTunnelProvider</string>
     </dict>
   </dict>
   <key>NSSystemExtensionUsageDescription</key>

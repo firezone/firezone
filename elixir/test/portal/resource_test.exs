@@ -176,7 +176,9 @@ defmodule Portal.ResourceTest do
     end
 
     test "accepts ports at the boundaries of the valid range" do
-      changeset = build_changeset(%{filters: [%{protocol: :tcp, ports: ["1", "65535", "80-443"]}]})
+      changeset =
+        build_changeset(%{filters: [%{protocol: :tcp, ports: ["1", "65535", "80-443"]}]})
+
       refute Map.has_key?(errors_on(changeset), :filters)
     end
 
@@ -254,12 +256,25 @@ defmodule Portal.ResourceTest do
     test "accepts the own devices criteria as a struct or as its wire shape" do
       for criteria <- [
             Portal.Resource.DeviceMembershipCriteria.own_devices(),
-            %{"device" => %{"field" => "actor_id", "op" => "eq", "value" => %{"subject" => "actor_id"}}}
+            %{
+              "device" => %{
+                "field" => "actor_id",
+                "op" => "eq",
+                "value" => %{"subject" => "actor_id"}
+              }
+            }
           ] do
-        changeset = build_changeset(%{type: :device_pool, name: "Pool", device_membership_criteria: criteria})
+        changeset =
+          build_changeset(%{
+            type: :device_pool,
+            name: "Pool",
+            device_membership_criteria: criteria
+          })
 
         assert changeset.valid?
-        assert get_change(changeset, :device_membership_criteria) == Portal.Resource.DeviceMembershipCriteria.own_devices()
+
+        assert get_change(changeset, :device_membership_criteria) ==
+                 Portal.Resource.DeviceMembershipCriteria.own_devices()
       end
     end
 
@@ -270,7 +285,12 @@ defmodule Portal.ResourceTest do
             Portal.Resource.DeviceMembershipCriteria.devices(Enum.reverse(ids)),
             %{"device" => %{"field" => "id", "op" => "in", "value" => Enum.reverse(ids)}}
           ] do
-        changeset = build_changeset(%{type: :device_pool, name: "Pool", device_membership_criteria: criteria})
+        changeset =
+          build_changeset(%{
+            type: :device_pool,
+            name: "Pool",
+            device_membership_criteria: criteria
+          })
 
         assert changeset.valid?
 
@@ -282,15 +302,40 @@ defmodule Portal.ResourceTest do
     test "rejects criteria outside the grammar" do
       for criteria <- [
             %{},
-            %{"device" => %{"field" => "hostname", "op" => "eq", "value" => %{"subject" => "actor_id"}}},
-            %{"device" => %{"field" => "actor_id", "op" => "in", "value" => %{"subject" => "actor_id"}}},
+            %{
+              "device" => %{
+                "field" => "hostname",
+                "op" => "eq",
+                "value" => %{"subject" => "actor_id"}
+              }
+            },
+            %{
+              "device" => %{
+                "field" => "actor_id",
+                "op" => "in",
+                "value" => %{"subject" => "actor_id"}
+              }
+            },
             %{"device" => %{"field" => "actor_id", "op" => "eq", "value" => "literal"}},
-            %{"device" => %{"field" => "id", "op" => "in", "value" => %{"subject" => "actor_id"}}},
+            %{
+              "device" => %{"field" => "id", "op" => "in", "value" => %{"subject" => "actor_id"}}
+            },
             %{"device" => %{"field" => "id", "op" => "in", "value" => ["not-a-uuid"]}},
-            %{"intune" => %{"field" => "actor_id", "op" => "eq", "value" => %{"subject" => "actor_id"}}},
+            %{
+              "intune" => %{
+                "field" => "actor_id",
+                "op" => "eq",
+                "value" => %{"subject" => "actor_id"}
+              }
+            },
             "own_devices"
           ] do
-        changeset = build_changeset(%{type: :device_pool, name: "Pool", device_membership_criteria: criteria})
+        changeset =
+          build_changeset(%{
+            type: :device_pool,
+            name: "Pool",
+            device_membership_criteria: criteria
+          })
 
         refute changeset.valid?, "Expected #{inspect(criteria)} to be rejected"
         assert "is invalid" in errors_on(changeset)[:device_membership_criteria]
@@ -349,40 +394,6 @@ defmodule Portal.ResourceTest do
       changeset = build_changeset(Portal.Resource.self_device_pool_attrs())
 
       assert changeset.valid?
-    end
-  end
-
-  describe "matches_dns_pattern?/2" do
-    test "matches single-label wildcard" do
-      assert Portal.Resource.matches_dns_pattern?("*.devices.example.com", "host.devices.example.com")
-    end
-
-    test "rejects multi-label match against single-label wildcard" do
-      refute Portal.Resource.matches_dns_pattern?("*.devices.example.com", "a.b.devices.example.com")
-    end
-
-    test "matches multi-label wildcard" do
-      assert Portal.Resource.matches_dns_pattern?("**.devices.example.com", "a.b.devices.example.com")
-    end
-
-    test "is case-insensitive on both sides" do
-      assert Portal.Resource.matches_dns_pattern?(
-               "*.Devices.EXAMPLE.com",
-               "Host.devices.example.COM"
-             )
-    end
-
-    test "rejects domains outside the pattern" do
-      refute Portal.Resource.matches_dns_pattern?("*.devices.example.com", "host.other.example.com")
-    end
-
-    test "matches single-character wildcard" do
-      assert Portal.Resource.matches_dns_pattern?("host?.example.com", "host1.example.com")
-      refute Portal.Resource.matches_dns_pattern?("host?.example.com", "host42.example.com")
-    end
-
-    test "treats literal dots in pattern literally" do
-      refute Portal.Resource.matches_dns_pattern?("host.example.com", "hostXexample.com")
     end
   end
 

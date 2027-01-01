@@ -1,10 +1,6 @@
 use fast_random_state::FastRandomState;
-use std::{
-    collections::HashMap,
-    fmt,
-    hash::Hash,
-    time::{Duration, Instant},
-};
+use jiff::{SignedDuration, Timestamp};
+use std::{collections::HashMap, fmt, hash::Hash};
 
 /// Remote candidates for connections we have not been told about (yet).
 ///
@@ -12,17 +8,17 @@ use std::{
 /// so a remote's candidates can overtake the message that creates the connection locally.
 /// They are held here until the connection is created or they expire.
 pub(crate) struct BufferedCandidates<TId> {
-    inner: HashMap<TId, Vec<(Instant, String)>, FastRandomState>,
+    inner: HashMap<TId, Vec<(Timestamp, String)>, FastRandomState>,
 }
 
 impl<TId> BufferedCandidates<TId>
 where
     TId: Copy + Eq + Hash + fmt::Display,
 {
-    const TIMEOUT: Duration = Duration::from_secs(10);
+    const TIMEOUT: SignedDuration = SignedDuration::from_secs(10);
     const MAX_PER_CONNECTION: usize = 32;
 
-    pub(crate) fn push(&mut self, cid: TId, candidate: String, now: Instant) {
+    pub(crate) fn push(&mut self, cid: TId, candidate: String, now: Timestamp) {
         let candidates = self.inner.entry(cid).or_default();
 
         if candidates.len() >= Self::MAX_PER_CONNECTION {
@@ -61,7 +57,7 @@ where
         self.inner.clear();
     }
 
-    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+    pub(crate) fn poll_timeout(&self) -> Option<Timestamp> {
         self.inner
             .values()
             .filter_map(|candidates| candidates.first())
@@ -69,7 +65,7 @@ where
             .min()
     }
 
-    pub(crate) fn handle_timeout(&mut self, now: Instant) {
+    pub(crate) fn handle_timeout(&mut self, now: Timestamp) {
         for (cid, candidates) in self.inner.iter_mut() {
             for (_, candidate) in candidates.extract_if(.., |(received_at, _)| {
                 now.duration_since(*received_at) >= Self::TIMEOUT
@@ -96,14 +92,15 @@ impl<TId> Default for BufferedCandidates<TId> {
 mod tests {
     use super::*;
 
+    const T0: Timestamp = Timestamp::UNIX_EPOCH;
+
     #[test]
     fn drains_candidates_in_order_of_arrival() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = Instant::now();
 
-        buffer.push(1, "first".to_owned(), now);
-        buffer.push(1, "second".to_owned(), now);
-        buffer.push(2, "other".to_owned(), now);
+        buffer.push(1, "first".to_owned(), T0);
+        buffer.push(1, "second".to_owned(), T0);
+        buffer.push(2, "other".to_owned(), T0);
 
         assert_eq!(buffer.drain(&1).collect::<Vec<_>>(), ["first", "second"]);
         assert_eq!(buffer.drain(&1).count(), 0);
@@ -113,13 +110,12 @@ mod tests {
     #[test]
     fn expires_candidates_after_timeout() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = Instant::now();
 
-        buffer.push(1, "early".to_owned(), now);
-        buffer.push(1, "late".to_owned(), now + Duration::from_secs(5));
+        buffer.push(1, "early".to_owned(), T0);
+        buffer.push(1, "late".to_owned(), T0 + SignedDuration::from_secs(5));
 
         let timeout = buffer.poll_timeout().unwrap();
-        assert_eq!(timeout, now + BufferedCandidates::<u32>::TIMEOUT);
+        assert_eq!(timeout, T0 + BufferedCandidates::<u32>::TIMEOUT);
 
         buffer.handle_timeout(timeout);
 
@@ -130,10 +126,9 @@ mod tests {
     #[test]
     fn caps_candidates_per_connection() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = Instant::now();
 
         for i in 0..=BufferedCandidates::<u32>::MAX_PER_CONNECTION {
-            buffer.push(1, i.to_string(), now);
+            buffer.push(1, i.to_string(), T0);
         }
 
         let candidates = buffer.drain(&1).collect::<Vec<_>>();
@@ -147,9 +142,8 @@ mod tests {
     #[test]
     fn removes_candidate() {
         let mut buffer = BufferedCandidates::<u32>::default();
-        let now = Instant::now();
 
-        buffer.push(1, "candidate".to_owned(), now);
+        buffer.push(1, "candidate".to_owned(), T0);
 
         assert!(buffer.remove(&1, "candidate"));
         assert!(!buffer.remove(&1, "candidate"));

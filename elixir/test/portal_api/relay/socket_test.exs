@@ -154,6 +154,7 @@ defmodule PortalAPI.Relay.SocketTest do
           "ipv4" => "100.64.1.1",
           "port" => port
         }
+
         assert connect(Socket, attrs, connect_info: connect_info) == {:error, :invalid_port}
       end
     end
@@ -270,7 +271,12 @@ defmodule PortalAPI.Relay.SocketTest do
 
     test "does not log for other termination reasons" do
       n = Fixture.unique_integer()
-      relay = relay_fixture(ipv4: "10.#{rem(div(n, 65_536), 256)}.#{rem(div(n, 256), 256)}.#{rem(n, 256)}")
+
+      relay =
+        relay_fixture(
+          ipv4: "10.#{rem(div(n, 65_536), 256)}.#{rem(div(n, 256), 256)}.#{rem(n, 256)}"
+        )
+
       socket = socket(PortalAPI.Relay.Socket, "", %{relay: relay})
 
       log =

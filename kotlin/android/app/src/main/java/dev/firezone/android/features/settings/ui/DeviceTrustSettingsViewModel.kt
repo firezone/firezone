@@ -15,8 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.x509claims.DetailField
-import uniffi.x509claims.parseClientCertificate
+import uniffi.managedcertificateclaims.DetailField
+import uniffi.managedcertificateclaims.parseClientCertificate
 import javax.inject.Inject
 
 @HiltViewModel

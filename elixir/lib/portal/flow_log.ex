@@ -193,6 +193,11 @@ defmodule Portal.FlowLog do
   # Postgres bigint is a signed 64-bit integer.
   @bigint_max 9_223_372_036_854_775_807
 
+  # connlib records at most this many outer paths per flow and splits the flow
+  # past it (MAX_CONTEXTS_PER_FLOW in rust/libs/connlib/flow-tracker), so change
+  # both together.
+  @max_outers 16
+
   @uuid_fields ~w[account_id initiator_device_id responder_device_id policy_authorization_id
                   policy_id initiator_auth_provider_id resource_id initiator_actor_id]a
   @port_fields ~w[inner_src_port inner_dst_port]a
@@ -214,7 +219,7 @@ defmodule Portal.FlowLog do
   # or credential has one.
   def changeset(%Ecto.Changeset{} = changeset) do
     changeset
-    |> cast_embed(:outers, with: &Outer.changeset/2)
+    |> cast_outers()
     |> validate_required([
       :account_id,
       :log_id,
@@ -244,10 +249,9 @@ defmodule Portal.FlowLog do
     |> validate_string_lengths()
     |> validate_partition_window()
     # Flow ordering against authorized_at / flow_end is not enforced because
-    # endpoint clocks may be skewed. Only the retained partition window bounds
-    # flow_start. These constraints duplicate the DB CHECKs because the
-    # controller writes via insert_all, which
-    # raises on a CHECK violation instead of returning a 422.
+    # endpoint clocks may be skewed. These constraints duplicate the DB CHECKs
+    # because the controller writes via insert_all, which raises on a CHECK
+    # violation instead of dropping the record.
     |> check_constraint(:role,
       name: :flow_logs_role_chk,
       message: "must be initiator or responder"
@@ -257,6 +261,20 @@ defmodule Portal.FlowLog do
       message: "must be tcp or udp"
     )
   end
+
+  # The count is checked before the paths are cast, so an over-long list is
+  # rejected without casting each element.
+  defp cast_outers(%Ecto.Changeset{params: %{"outers" => outers}} = changeset)
+       when is_list(outers) and length(outers) > @max_outers do
+    add_error(changeset, :outers, "should have at most %{count} item(s)",
+      count: @max_outers,
+      validation: :length,
+      kind: :max,
+      type: :list
+    )
+  end
+
+  defp cast_outers(changeset), do: cast_embed(changeset, :outers, with: &Outer.changeset/2)
 
   # Match the UTC dates guaranteed by PartitionLogTables, including on a fresh
   # database. A timestamp outside this window must not fail the entire batch.
@@ -310,7 +328,7 @@ defmodule Portal.FlowLog do
   # The gateway counts packets/bytes in u64, but bigint is a signed i64, so a
   # counter above the column max would overflow and raise on insert_all, taking
   # the whole batch with it. It should never happen in normal operation, so the
-  # record is rejected (surfaced as a 422) and an error is logged so we are
+  # record is dropped and an error is logged so we are
   # alerted if it ever does.
   defp validate_counters(changeset) do
     Enum.reduce(@counter_fields, changeset, fn field, cs ->
@@ -348,7 +366,7 @@ defmodule Portal.FlowLog do
   # missing them is malformed. An open (flow_end nil) leaves them nil. Counters
   # may be zero (one-way flows, payload-less packets), so only presence, not a
   # positive value, is required. Mirrors the flow_logs_close_complete DB CHECK,
-  # which would otherwise raise on insert_all instead of returning a 422.
+  # which would otherwise raise on insert_all instead of dropping the record.
   defp validate_close_complete(changeset) do
     case get_field(changeset, :flow_end) do
       nil -> changeset
@@ -375,5 +393,4 @@ defmodule Portal.FlowLog do
       }
     end)
   end
-
 end

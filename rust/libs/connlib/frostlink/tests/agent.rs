@@ -7,8 +7,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+use jiff::Timestamp;
 use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use frostlink::{
     Agent, Candidate, CandidateKind, Event, PROBE_BUDGET, PROBE_BURST_GAPS, PROBE_DST, PROBE_SRC,
@@ -22,14 +23,13 @@ use zeroize::Zeroizing;
 #[test]
 fn outbound_handshake_init_fans_out_on_every_relay_pair() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
     let init = handshake_init_bytes();
-    a.send_handshake_initiation(init.clone(), now);
-    a.handle_timeout(now);
+    a.send_handshake_initiation(init.clone(), T0);
+    a.handle_timeout(T0);
 
     let transmits = a.transmits();
     assert_eq!(transmits.len(), 3, "one per relay-involving pair");
-    let payload = Payload::Ciphertext(init);
+    let payload = Payload::HandshakeInitiation(init);
     for t in &transmits {
         assert_eq!(t.payload, payload);
     }
@@ -38,27 +38,25 @@ fn outbound_handshake_init_fans_out_on_every_relay_pair() {
 #[test]
 fn outbound_handshake_init_arms_retransmits_with_initial_50ms_deadline() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
-    a.send_handshake_initiation(handshake_init_bytes(), now);
-    a.handle_timeout(now);
+    a.send_handshake_initiation(handshake_init_bytes(), T0);
+    a.handle_timeout(T0);
     let _ = a.transmits();
     let next = a.poll_timeout().expect("retransmit deadline");
-    assert_eq!(next, now + ms(50));
+    assert_eq!(next, T0 + ms(50));
 }
 
 #[test]
 fn retransmit_ladder_runs_once_then_stops() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
 
-    a.send_handshake_initiation(handshake_init_bytes(), now);
-    a.handle_timeout(now);
+    a.send_handshake_initiation(handshake_init_bytes(), T0);
+    a.handle_timeout(T0);
     let _ = a.transmits();
 
     // Gaps after the first 50ms fire. The ladder ends at 1600ms and stops —
     // WireGuard's own re-init drives retransmission after that, so it does not
     // repeat the tail.
-    let mut t = now + ms(50);
+    let mut t = T0 + ms(50);
     let gaps: [u64; 7] = [50, 50, 100, 200, 400, 800, 1600];
     for &gap in &gaps {
         a.handle_timeout(t);
@@ -68,7 +66,7 @@ fn retransmit_ladder_runs_once_then_stops() {
         t = next;
     }
 
-    // The final step fires; the one-time ladder is now spent.
+    // The final step fires; the one-time ladder is T0 spent.
     a.handle_timeout(t);
     let _ = a.transmits();
     assert_eq!(
@@ -81,15 +79,14 @@ fn retransmit_ladder_runs_once_then_stops() {
 #[test]
 fn a_wireguard_reinit_refans_once_without_re_arming_the_ladder() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
 
     // First init arms the one-time fast ladder on each relay pair.
-    a.send_handshake_initiation(handshake_init_bytes(), now);
-    a.handle_timeout(now);
+    a.send_handshake_initiation(handshake_init_bytes(), T0);
+    a.handle_timeout(T0);
     let _ = a.transmits();
 
     // Drain the fast head to exhaustion.
-    let mut t = now + ms(50);
+    let mut t = T0 + ms(50);
     while let Some(next) = a.poll_timeout() {
         t = next;
         a.handle_timeout(t);
@@ -109,7 +106,7 @@ fn a_wireguard_reinit_refans_once_without_re_arming_the_ladder() {
         "the re-init fans out once per relay pair"
     );
     for tr in &transmits {
-        assert_eq!(tr.payload, Payload::Ciphertext(reinit.clone()));
+        assert_eq!(tr.payload, Payload::HandshakeInitiation(reinit.clone()));
     }
     assert_eq!(
         a.poll_timeout(),
@@ -121,30 +118,29 @@ fn a_wireguard_reinit_refans_once_without_re_arming_the_ladder() {
 #[test]
 fn inbound_handshake_response_stops_the_fanout() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
 
-    a.send_handshake_initiation(handshake_init_bytes(), now);
-    a.handle_timeout(now);
+    a.send_handshake_initiation(handshake_init_bytes(), T0);
+    a.handle_timeout(T0);
     let _ = a.transmits();
 
-    let mut hs = Handshake::new(now).with_response(now);
+    let mut hs = Handshake::new(T0).with_response(T0);
     let _ = a.receive(
         &mut hs.initiator,
         &mut hs.initiator_interface,
         &hs.response,
         (addr(2), addr(4)),
-        now,
+        T0,
     );
     a.drain_events();
     let _ = a.transmits();
 
-    // Established: no more init retransmits, only probes now.
-    let later = a.advance(now, now + secs(3));
+    // Established: no more init retransmits, only probes T0.
+    let later = a.advance(T0, T0 + secs(3));
     assert!(
         later
             .transmits
             .iter()
-            .all(|(_, t)| matches!(t.payload, Payload::Plaintext(_))),
+            .all(|(_, t)| matches!(t.payload, Payload::ProbeRequest(_) | Payload::ProbeReply(_))),
         "after establishment nothing re-handshakes; only probes go out",
     );
 }
@@ -152,33 +148,32 @@ fn inbound_handshake_response_stops_the_fanout() {
 #[test]
 fn an_inbound_init_keeps_the_fanout_until_the_session_is_confirmed() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
     let init = handshake_init_bytes();
-    a.send_handshake_initiation(init.clone(), now);
+    a.send_handshake_initiation(init.clone(), T0);
 
     // The peer's init lands before ours went out, e.g. a stale re-key from a
     // connection the peer has since replaced and no longer knows the session of.
-    let mut hs = Handshake::new(now);
+    let mut hs = Handshake::new(T0);
     let _ = a.receive(
         &mut hs.responder,
         &mut hs.responder_interface,
         &hs.init,
         (addr(2), addr(4)),
-        now,
+        T0,
     );
     a.drain_events();
     let _ = a.transmits();
 
-    let fanout = a.tick(now);
-    let init = Payload::Ciphertext(init);
+    let fanout = a.tick(T0);
+    let init = Payload::HandshakeInitiation(init);
     assert_eq!(
         fanout.iter().filter(|t| t.payload == init).count(),
         3,
         "our own init still reaches every relay pair",
     );
 
-    a.confirm_session(now + ms(10));
-    let later = a.advance(now + ms(10), now + secs(3));
+    a.confirm_session(T0 + ms(10));
+    let later = a.advance(T0 + ms(10), T0 + secs(3));
     assert!(
         later.transmits.iter().all(|(_, t)| t.payload != init),
         "a confirmed session ends the fan-out",
@@ -188,15 +183,14 @@ fn an_inbound_init_keeps_the_fanout_until_the_session_is_confirmed() {
 #[test]
 fn rejected_handshake_leaves_state_untouched() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
-    let mut hs = Handshake::new(now);
+    let mut hs = Handshake::new(T0);
 
     let _ = a.receive(
         &mut reject_all(),
         &mut hs.responder_interface,
         &hs.init,
         (addr(2), addr(4)),
-        now,
+        T0,
     );
 
     assert!(a.poll_event().is_none());
@@ -207,8 +201,7 @@ fn rejected_handshake_leaves_state_untouched() {
 #[test]
 fn responder_dedup_replays_within_window_then_expires() {
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
-    let mut hs = Handshake::new(now);
+    let mut hs = Handshake::new(T0);
     let path = (addr(2), addr(4));
 
     assert!(
@@ -217,7 +210,7 @@ fn responder_dedup_replays_within_window_then_expires() {
             &mut hs.responder_interface,
             &hs.init,
             path,
-            now
+            T0
         )
         .is_ok()
     );
@@ -225,7 +218,7 @@ fn responder_dedup_replays_within_window_then_expires() {
     let _ = a.transmits();
 
     // The tunnel rejects a replay; one inside the window is answered from the cache.
-    let replay_at = now + RESPONDER_DEDUP_TTL - ms(1);
+    let replay_at = T0 + RESPONDER_DEDUP_TTL - ms(1);
     assert!(
         a.receive(
             &mut hs.responder,
@@ -238,10 +231,10 @@ fn responder_dedup_replays_within_window_then_expires() {
     );
     assert!(a.poll_transmit().is_some(), "cached response replayed");
 
-    a.handle_timeout(now + RESPONDER_DEDUP_TTL);
+    a.handle_timeout(T0 + RESPONDER_DEDUP_TTL);
     let _ = a.transmits();
 
-    let expired_at = now + RESPONDER_DEDUP_TTL + secs(1);
+    let expired_at = T0 + RESPONDER_DEDUP_TTL + secs(1);
     assert!(matches!(
         a.receive(
             &mut hs.responder,
@@ -264,15 +257,14 @@ fn establishing_init_adopts_its_relay_path_as_the_primary() {
     // its connection carries data before the first probe reply. Probing then
     // promotes away from the relay.
     let mut a = agent_with_relay_pairs();
-    let now = Instant::now();
-    let mut hs = Handshake::new(now);
+    let mut hs = Handshake::new(T0);
 
     let _ = a.receive(
         &mut hs.responder,
         &mut hs.responder_interface,
         &hs.init,
         (addr(2), addr(4)),
-        now,
+        T0,
     );
 
     assert_eq!(
@@ -291,10 +283,9 @@ fn establishing_init_adopts_its_relay_path_as_the_primary() {
 #[test]
 fn handshake_response_seeds_preliminary_primary_by_tier() {
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
 
     // A response on the relay pair adopts it (no other primary yet).
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
     assert_eq!(a.primary(), Some((addr(2), addr(4))));
 }
 
@@ -315,7 +306,7 @@ fn the_confirming_keepalive_goes_back_on_the_responses_path() {
     let keepalives = a
         .transmits()
         .into_iter()
-        .filter(|t| matches!(t.payload, Payload::Ciphertext(_)))
+        .filter(|t| matches!(t.payload, Payload::Keepalive(_)))
         .map(|t| (t.local, t.remote))
         .collect::<Vec<_>>();
     assert_eq!(keepalives, vec![(addr(2), addr(4))]);
@@ -328,13 +319,12 @@ fn the_confirming_keepalive_goes_back_on_the_responses_path() {
 fn probe_reply_promotes_to_a_better_tier() {
     // Relay preliminary, then a host probe reply promotes (host beats relay).
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
     assert_eq!(a.primary(), Some((addr(2), addr(4))));
     a.drain_events();
 
-    let probes = a.tick(t0);
-    a.ack_probe(&probes, (addr(1), addr(3)), t0 + ms(30));
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, (addr(1), addr(3)), T0 + ms(30));
 
     assert_eq!(
         a.primary(),
@@ -348,13 +338,12 @@ fn a_higher_priority_pair_wins_the_same_tier_when_rtts_are_a_wash_out() {
     let mut a = agent_with_relay_pairs();
     let preferred =
         Candidate::from_sdp_string("candidate:1 1 udp 2130706431 127.0.0.1 5 typ host").unwrap();
-    a.add_remote_candidate(preferred, Instant::now());
-    let t0 = Instant::now();
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    a.add_remote_candidate(preferred, T0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
 
-    let probes = a.tick(t0);
-    a.ack_probe(&probes, (addr(1), addr(3)), t0 + ms(10));
-    a.ack_probe(&probes, (addr(1), addr(5)), t0 + ms(12));
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, (addr(1), addr(3)), T0 + ms(10));
+    a.ack_probe(&probes, (addr(1), addr(5)), T0 + ms(12));
 
     assert_eq!(a.primary(), Some((addr(1), addr(5))));
 }
@@ -364,13 +353,12 @@ fn a_clearly_faster_pair_wins_the_same_tier_despite_a_lower_priority() {
     let mut a = agent_with_relay_pairs();
     let preferred =
         Candidate::from_sdp_string("candidate:1 1 udp 2130706431 127.0.0.1 5 typ host").unwrap();
-    a.add_remote_candidate(preferred, Instant::now());
-    let t0 = Instant::now();
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    a.add_remote_candidate(preferred, T0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
 
-    let probes = a.tick(t0);
-    a.ack_probe(&probes, (addr(1), addr(3)), t0 + ms(10));
-    a.ack_probe(&probes, (addr(1), addr(5)), t0 + ms(200));
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, (addr(1), addr(3)), T0 + ms(10));
+    a.ack_probe(&probes, (addr(1), addr(5)), T0 + ms(200));
 
     assert_eq!(a.primary(), Some((addr(1), addr(3))));
 }
@@ -390,18 +378,17 @@ fn a_worse_tier_probe_never_demotes_the_primary() {
 #[test]
 fn a_primary_reply_does_not_promote_a_quiet_pair_on_its_stale_rtt() {
     let mut a = agent_with_relay_pairs();
-    a.add_remote_candidate(Candidate::host(addr(5)), Instant::now());
-    let t0 = Instant::now();
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    a.add_remote_candidate(Candidate::host(addr(5)), T0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
 
-    let probes = a.tick(t0);
-    a.ack_probe(&probes, (addr(1), addr(3)), t0 + ms(10));
-    a.ack_probe(&probes, (addr(1), addr(5)), t0 + ms(30));
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, (addr(1), addr(3)), T0 + ms(10));
+    a.ack_probe(&probes, (addr(1), addr(5)), T0 + ms(30));
     assert_eq!(a.primary(), Some((addr(1), addr(3))));
 
     // (1,5) spends its budget and goes quiet; the primary's keepalive reply
     // then measures it as slower than (1,5)'s last RTT.
-    let _ = a.advance(t0, t0 + secs(60));
+    let _ = a.advance(T0, T0 + secs(60));
     let keepalive_at = a.poll_timeout().unwrap();
     let keepalive = a.tick(keepalive_at);
     a.ack_probe(&keepalive, (addr(1), addr(3)), keepalive_at + ms(200));
@@ -416,15 +403,14 @@ fn a_primary_reply_does_not_promote_a_quiet_pair_on_its_stale_rtt() {
 #[test]
 fn a_non_primary_pair_goes_quiet_after_its_probe_budget() {
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
     // Adopt (2,4) as primary so the budget applies to the other pairs.
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
     a.drain_events();
 
     // (1,3) never answers; with a primary in hand it hunts only PROBE_BUDGET
     // times, then stops.
     let dead = (addr(1), addr(3));
-    let activity = a.advance(t0, t0 + secs(60));
+    let activity = a.advance(T0, T0 + secs(60));
     assert_eq!(
         activity.probes_for(dead).len() as u32,
         PROBE_BUDGET,
@@ -437,25 +423,24 @@ fn a_pathless_agent_probes_forever() {
     // Establish (adopting the init's relay path), then lose the primary by
     // dropping its remote candidate, with nothing else answering.
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
-    let mut hs = Handshake::new(t0);
+    let mut hs = Handshake::new(T0);
     let _ = a.receive(
         &mut hs.responder,
         &mut hs.responder_interface,
         &hs.init,
         (addr(2), addr(4)),
-        t0,
+        T0,
     );
-    a.confirm_session(t0);
+    a.confirm_session(T0);
     assert_eq!(a.primary(), Some((addr(2), addr(4))));
     a.drain_events();
     let _ = a.transmits();
 
-    assert!(a.remove_remote_candidate(&Candidate::relayed(addr(4), addr(4)), t0));
+    assert!(a.remove_remote_candidate(&Candidate::relayed(addr(4), addr(4)), T0));
     assert_eq!(a.primary(), None, "losing the primary's remote clears it");
 
     // With no primary, probing never stops.
-    let activity = a.advance(t0, t0 + secs(30));
+    let activity = a.advance(T0, T0 + secs(30));
     assert!(
         activity.probes_for((addr(1), addr(3))).len() as u32 > PROBE_BUDGET,
         "without a primary, pairs keep probing past the budget",
@@ -465,11 +450,10 @@ fn a_pathless_agent_probes_forever() {
 #[test]
 fn a_reply_with_a_stale_pair_id_is_ignored() {
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
     a.drain_events();
 
-    let probes = a.tick(t0);
+    let probes = a.tick(T0);
     let probe = extract_probe_for(&probes, (addr(1), addr(3)));
 
     // Reply carrying a different id than the pair was probed with.
@@ -477,7 +461,7 @@ fn a_reply_with_a_stale_pair_id_is_ignored() {
     a.handle_probe(
         echo_reply(stale_id, probe.seq),
         (addr(1), addr(3)),
-        t0 + ms(30),
+        T0 + ms(30),
     );
 
     assert_eq!(
@@ -485,6 +469,29 @@ fn a_reply_with_a_stale_pair_id_is_ignored() {
         Some((addr(2), addr(4))),
         "a reply whose id doesn't match the pair must not measure it",
     );
+}
+
+#[test]
+fn only_the_first_probe_reply_on_a_pair_validates_its_path() {
+    let mut a = agent_with_relay_pairs();
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
+
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, (addr(2), addr(4)), T0 + ms(30));
+
+    assert_eq!(
+        a.poll_event(),
+        Some(Event::PathValidated {
+            local: addr(2),
+            remote: addr(4),
+        }),
+    );
+
+    let next_burst = T0 + PROBE_BURST_GAPS[0];
+    let probes = a.tick(next_burst);
+    a.ack_probe(&probes, (addr(2), addr(4)), next_burst + ms(30));
+
+    assert_eq!(a.poll_event(), None);
 }
 
 // --- WireGuard distress ---
@@ -551,22 +558,21 @@ fn a_primary_change_resets_the_distress_count() {
     // Distress is scoped to the current primary: a count that climbed on the
     // previous primary must not carry over and trip distress early on the next.
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
     assert_eq!(a.primary(), Some((addr(2), addr(4))));
 
     // One unanswered re-key on the relay primary: the count is now 1.
-    a.send_handshake_initiation(handshake_init_bytes(), t0);
+    a.send_handshake_initiation(handshake_init_bytes(), T0);
     let _ = a.transmits();
 
     // A host probe reply promotes the primary, which resets the count.
-    let probes = a.tick(t0);
-    a.ack_probe(&probes, (addr(1), addr(3)), t0 + ms(30));
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, (addr(1), addr(3)), T0 + ms(30));
     assert_eq!(a.primary(), Some((addr(1), addr(3))));
 
     // The first unanswered re-key on the new primary is only the first again;
     // without the reset the carried-over count would clear it here.
-    a.send_handshake_initiation(handshake_init_bytes(), t0 + secs(1));
+    a.send_handshake_initiation(handshake_init_bytes(), T0 + secs(1));
     assert_eq!(
         a.primary(),
         Some((addr(1), addr(3))),
@@ -685,15 +691,14 @@ fn a_new_candidate_clears_the_primary_and_reprobes() {
 #[test]
 fn roam_recovers_the_data_path_via_probes_without_a_handshake() {
     let mut a = Agent::new();
-    let t0 = Instant::now();
-    a.add_local_candidate(Candidate::host(addr(1)), t0);
-    a.add_remote_candidate(Candidate::host(addr(9)), t0);
-    bootstrap_primary(&mut a, (addr(1), addr(9)), t0);
+    a.add_local_candidate(Candidate::host(addr(1)), T0);
+    a.add_remote_candidate(Candidate::host(addr(9)), T0);
+    bootstrap_primary(&mut a, (addr(1), addr(9)), T0);
     assert_eq!(a.primary(), Some((addr(1), addr(9))));
     a.drain_events();
 
     // Roam: local candidates gone, session kept.
-    let t1 = t0 + secs(60);
+    let t1 = T0 + secs(60);
     a.rebuild(|_| true, t1);
     assert_eq!(a.primary(), None);
 
@@ -717,7 +722,7 @@ fn roam_recovers_the_data_path_via_probes_without_a_handshake() {
         recovery
             .transmits
             .iter()
-            .all(|(_, t)| matches!(t.payload, Payload::Plaintext(_))),
+            .all(|(_, t)| matches!(t.payload, Payload::ProbeRequest(_) | Payload::ProbeReply(_))),
         "recovery needs no handshake traffic",
     );
 }
@@ -727,27 +732,26 @@ fn roam_recovers_the_data_path_via_probes_without_a_handshake() {
 #[test]
 fn invalidated_relay_primary_fails_over_to_remote_relay_and_back() {
     let mut a = Agent::new();
-    let t0 = Instant::now();
 
     let local_relay = Candidate::relayed(addr(2), addr(2));
-    a.add_local_candidate(Candidate::host(addr(1)), t0);
-    a.add_local_candidate(local_relay, t0);
-    a.add_remote_candidate(Candidate::host(addr(9)), t0);
-    a.add_remote_candidate(Candidate::relayed(addr(4), addr(4)), t0);
+    a.add_local_candidate(Candidate::host(addr(1)), T0);
+    a.add_local_candidate(local_relay, T0);
+    a.add_remote_candidate(Candidate::host(addr(9)), T0);
+    a.add_remote_candidate(Candidate::relayed(addr(4), addr(4)), T0);
 
     // Direct pairs never answer in this scenario: only relayed paths work.
     let via_own_relay = (addr(2), addr(9));
     let via_remote_relay = (addr(1), addr(4));
 
-    bootstrap_primary(&mut a, via_own_relay, t0);
-    let probes = a.tick(t0);
-    a.ack_probe(&probes, via_own_relay, t0 + ms(30));
+    bootstrap_primary(&mut a, via_own_relay, T0);
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, via_own_relay, T0 + ms(30));
     assert_eq!(a.primary(), Some(via_own_relay));
     a.drain_events();
     let _ = a.transmits();
 
     // Our relay allocation dies while carrying the traffic.
-    let t1 = t0 + secs(2);
+    let t1 = T0 + secs(2);
     assert!(a.remove_local_candidate(&local_relay, t1));
     assert_eq!(
         a.primary(),
@@ -813,31 +817,30 @@ fn signaled_candidate_promotes_a_peer_reflexive_remote_in_place() {
     // existing pair in place — keeping its primary/RTT/schedule — not treat it
     // as new, which would overwrite the pair's `PairState` and re-probe.
     let mut a = Agent::new();
-    let t0 = Instant::now();
-    a.add_local_candidate(Candidate::host(addr(1)), t0);
+    a.add_local_candidate(Candidate::host(addr(1)), T0);
 
     // An inbound init from an unadvertised address registers it peer-reflexive
     // and, as the establishing init, adopts the pair as the primary.
-    let mut hs = Handshake::new(t0);
+    let mut hs = Handshake::new(T0);
     let _ = a.receive(
         &mut hs.responder,
         &mut hs.responder_interface,
         &hs.init,
         (addr(1), addr(9)),
-        t0,
+        T0,
     );
-    a.confirm_session(t0);
+    a.confirm_session(T0);
     assert_eq!(a.primary(), Some((addr(1), addr(9))));
 
     // Measure the pair so it carries an RTT worth preserving.
-    prove_pair_alive(&mut a, (addr(1), addr(9)), t0 + secs(1));
+    prove_pair_alive(&mut a, (addr(1), addr(9)), T0 + secs(1));
     a.drain_events();
     let _ = a.transmits();
 
     // The portal signals the peer's real srflx candidate for the same address
     // (same public addr, a distinct base), so it differs from the stored
     // peer-reflexive candidate and would otherwise be treated as brand-new.
-    a.add_remote_candidate(Candidate::server_reflexive(addr(9), addr(99)), t0 + secs(2));
+    a.add_remote_candidate(Candidate::server_reflexive(addr(9), addr(99)), T0 + secs(2));
 
     assert_eq!(
         a.primary(),
@@ -854,27 +857,26 @@ fn signaled_candidate_promotes_a_peer_reflexive_remote_in_place() {
 #[test]
 fn a_peer_reflexive_remote_stays_peer_reflexive_until_signaled() {
     let mut a = Agent::new();
-    let t0 = Instant::now();
-    a.add_local_candidate(Candidate::host(addr(1)), t0);
+    a.add_local_candidate(Candidate::host(addr(1)), T0);
 
-    let mut hs = Handshake::new(t0);
+    let mut hs = Handshake::new(T0);
     let _ = a.receive(
         &mut hs.responder,
         &mut hs.responder_interface,
         &hs.init,
         (addr(1), addr(9)),
-        t0,
+        T0,
     );
     assert_eq!(remote_kind(&a, addr(9)), Some(CandidateKind::PeerReflexive));
 
-    a.rebuild(|_| false, t0);
+    a.rebuild(|_| false, T0);
     assert_eq!(
         remote_kind(&a, addr(9)),
         Some(CandidateKind::PeerReflexive),
         "a rebuild keeps the kind"
     );
 
-    a.add_remote_candidate(Candidate::relayed(addr(9), addr(99)), t0);
+    a.add_remote_candidate(Candidate::relayed(addr(9), addr(99)), T0);
     assert_eq!(
         remote_kind(&a, addr(9)),
         Some(CandidateKind::Relayed),
@@ -941,9 +943,9 @@ fn parse_probe(packet: &IpPacket) -> Option<ProbeFields> {
 fn extract_probe_for(transmits: &[Transmit], pair: Pair) -> ProbeFields {
     let t = transmits
         .iter()
-        .find(|t| (t.local, t.remote) == pair && matches!(t.payload, Payload::Plaintext(_)))
+        .find(|t| (t.local, t.remote) == pair && matches!(t.payload, Payload::ProbeRequest(_)))
         .unwrap_or_else(|| panic!("no probe transmit for {pair:?}"));
-    let Payload::Plaintext(ref packet) = t.payload else {
+    let Payload::ProbeRequest(ref packet) = t.payload else {
         unreachable!()
     };
     parse_probe(packet).expect("parses as probe")
@@ -951,7 +953,7 @@ fn extract_probe_for(transmits: &[Transmit], pair: Pair) -> ProbeFields {
 
 /// The probe send times of one burst starting at `start`.
 #[allow(dead_code)]
-fn burst_ladder(start: Instant) -> Vec<Instant> {
+fn burst_ladder(start: Timestamp) -> Vec<Timestamp> {
     std::iter::once(start)
         .chain(PROBE_BURST_GAPS.iter().scan(start, |at, gap| {
             *at += *gap;
@@ -961,7 +963,7 @@ fn burst_ladder(start: Instant) -> Vec<Instant> {
 }
 
 struct Activity {
-    transmits: Vec<(Instant, Transmit)>,
+    transmits: Vec<(Timestamp, Transmit)>,
     #[allow(dead_code)]
     events: Vec<Event>,
 }
@@ -972,13 +974,17 @@ impl Activity {
             .iter()
             .filter(|(_, t)| (t.local, t.remote) == pair)
             .filter_map(|(_, t)| match &t.payload {
-                Payload::Plaintext(packet) => parse_probe(packet),
-                Payload::Ciphertext(_) => None,
+                Payload::ProbeRequest(packet) | Payload::ProbeReply(packet) => parse_probe(packet),
+                Payload::HandshakeInitiation(_)
+                | Payload::HandshakeResponse(_)
+                | Payload::Keepalive(_) => None,
             })
             .filter(|p| p.kind == EchoKind::Request)
             .collect()
     }
 }
+
+const T0: Timestamp = Timestamp::UNIX_EPOCH;
 
 trait AgentExt {
     fn receive(
@@ -987,13 +993,13 @@ trait AgentExt {
         interface: &mut sanstun::Interface,
         bytes: &[u8],
         path: Pair,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<(), sanstun::Error>;
     fn transmits(&mut self) -> Vec<Transmit>;
     fn drain_events(&mut self);
-    fn tick(&mut self, now: Instant) -> Vec<Transmit>;
-    fn ack_probe(&mut self, transmits: &[Transmit], pair: Pair, reply_at: Instant);
-    fn advance(&mut self, start: Instant, end: Instant) -> Activity;
+    fn tick(&mut self, now: Timestamp) -> Vec<Transmit>;
+    fn ack_probe(&mut self, transmits: &[Transmit], pair: Pair, reply_at: Timestamp);
+    fn advance(&mut self, start: Timestamp, end: Timestamp) -> Activity;
 }
 
 impl AgentExt for Agent {
@@ -1003,7 +1009,7 @@ impl AgentExt for Agent {
         interface: &mut sanstun::Interface,
         bytes: &[u8],
         path: Pair,
-        now: Instant,
+        now: Timestamp,
     ) -> Result<(), sanstun::Error> {
         let Ok(sanstun::Received::Message(packet)) = interface.receive(path.1, bytes, now) else {
             panic!("expected a verified packet");
@@ -1030,17 +1036,17 @@ impl AgentExt for Agent {
         while self.poll_event().is_some() {}
     }
 
-    fn tick(&mut self, now: Instant) -> Vec<Transmit> {
+    fn tick(&mut self, now: Timestamp) -> Vec<Transmit> {
         self.handle_timeout(now);
         self.transmits()
     }
 
-    fn ack_probe(&mut self, transmits: &[Transmit], pair: Pair, reply_at: Instant) {
+    fn ack_probe(&mut self, transmits: &[Transmit], pair: Pair, reply_at: Timestamp) {
         let probe = extract_probe_for(transmits, pair);
         self.handle_probe(echo_reply(probe.id, probe.seq), pair, reply_at);
     }
 
-    fn advance(&mut self, start: Instant, end: Instant) -> Activity {
+    fn advance(&mut self, start: Timestamp, end: Timestamp) -> Activity {
         let mut activity = Activity {
             transmits: Vec::new(),
             events: Vec::new(),
@@ -1051,7 +1057,7 @@ impl AgentExt for Agent {
             self.handle_timeout(now);
             activity
                 .transmits
-                .extend(std::iter::from_fn(|| self.poll_transmit()).map(|t| (now, t)));
+                .extend(self.transmits().into_iter().map(|t| (now, t)));
             activity
                 .events
                 .extend(std::iter::from_fn(|| self.poll_event()));
@@ -1070,33 +1076,31 @@ impl AgentExt for Agent {
 
 fn agent_with_relay_pairs() -> Agent {
     let mut a = Agent::new();
-    let now = Instant::now();
-    a.add_local_candidate(Candidate::host(addr(1)), now);
-    a.add_local_candidate(Candidate::relayed(addr(2), addr(2)), now);
-    a.add_remote_candidate(Candidate::host(addr(3)), now);
-    a.add_remote_candidate(Candidate::relayed(addr(4), addr(4)), now);
+    a.add_local_candidate(Candidate::host(addr(1)), T0);
+    a.add_local_candidate(Candidate::relayed(addr(2), addr(2)), T0);
+    a.add_remote_candidate(Candidate::host(addr(3)), T0);
+    a.add_remote_candidate(Candidate::relayed(addr(4), addr(4)), T0);
     a
 }
 
 /// A host↔host primary at `(1, 3)` (promoted over a relay preliminary) with a
 /// relay pair `(2, 4)` as the fail-over target.
-fn direct_primary_with_relay_fallback() -> (Agent, Instant) {
+fn direct_primary_with_relay_fallback() -> (Agent, Timestamp) {
     let mut a = agent_with_relay_pairs();
-    let t0 = Instant::now();
-    bootstrap_primary(&mut a, (addr(2), addr(4)), t0);
+    bootstrap_primary(&mut a, (addr(2), addr(4)), T0);
 
-    let probes = a.tick(t0);
-    a.ack_probe(&probes, (addr(1), addr(3)), t0 + ms(30));
+    let probes = a.tick(T0);
+    a.ack_probe(&probes, (addr(1), addr(3)), T0 + ms(30));
     assert_eq!(a.primary(), Some((addr(1), addr(3))));
     a.drain_events();
     let _ = a.transmits();
 
-    (a, t0)
+    (a, T0)
 }
 
 /// Simulate the peer probing us on `pair` and us measuring it: the inbound
 /// request triggers a probe back, which we then answer.
-fn prove_pair_alive(a: &mut Agent, pair: Pair, now: Instant) {
+fn prove_pair_alive(a: &mut Agent, pair: Pair, now: Timestamp) {
     a.handle_probe(echo_request(0, 999), pair, now);
     let _ = a.transmits();
 
@@ -1106,7 +1110,7 @@ fn prove_pair_alive(a: &mut Agent, pair: Pair, now: Instant) {
 }
 
 fn handshake_init_bytes() -> sanstun::Datagram {
-    Handshake::new(Instant::now()).init
+    Handshake::new(T0).init
 }
 
 /// Synthetic data packet: only the type byte and a length past the data
@@ -1117,7 +1121,7 @@ fn data_packet_bytes() -> Vec<u8> {
     bytes
 }
 
-fn bootstrap_primary(a: &mut Agent, recv_path: Pair, now: Instant) {
+fn bootstrap_primary(a: &mut Agent, recv_path: Pair, now: Timestamp) {
     let mut hs = Handshake::new(now).with_response(now);
     let _ = a.receive(
         &mut hs.initiator,
@@ -1140,13 +1144,13 @@ struct Handshake {
 }
 
 impl Handshake {
-    fn new(now: Instant) -> Self {
+    fn new(now: Timestamp) -> Self {
         Self::new_seeded(now, 0)
     }
 
     /// `seed` varies the initiator's ephemeral so distinct handshakes produce
     /// distinct init bytes (else they'd be dropped as duplicates).
-    fn new_seeded(now: Instant, seed: u8) -> Self {
+    fn new_seeded(now: Timestamp, seed: u8) -> Self {
         let mut initiator_interface = interface(now, seed * 2, 1);
         let mut responder_interface = interface(now, seed * 2 + 1, 2);
 
@@ -1177,7 +1181,7 @@ impl Handshake {
         }
     }
 
-    fn with_response(mut self, now: Instant) -> Self {
+    fn with_response(mut self, now: Timestamp) -> Self {
         let Ok(sanstun::Received::Message(sanstun::ReceivedMessage::HandshakeInitiation(init))) =
             self.responder_interface
                 .receive("127.0.0.1:1".parse().unwrap(), &self.init, now)
@@ -1193,20 +1197,18 @@ impl Handshake {
     }
 }
 
-fn interface(now: Instant, seed: u8, static_private: u8) -> sanstun::Interface {
-    sanstun::Interface::new(Zeroizing::new([seed; 32]), now, Duration::from_secs(1))
-        .with_static_private(sanstun::StaticSecret::from(Zeroizing::new(
-            [static_private; 32],
-        )))
+fn interface(now: Timestamp, seed: u8, static_private: u8) -> sanstun::Interface {
+    sanstun::Interface::new(Zeroizing::new([seed; 32]), now).with_static_private(
+        sanstun::StaticSecret::from(Zeroizing::new([static_private; 32])),
+    )
 }
 
 /// Mismatched keypair: every message is rejected.
 fn reject_all() -> sanstun::Tunnel {
-    let now = Instant::now();
-    let peer = interface(now, 98, 4).static_public();
+    let peer = interface(T0, 98, 4).static_public();
 
-    interface(now, 99, 3)
-        .new_tunnel(peer, sanstun::TunnelConfig::default(), now)
+    interface(T0, 99, 3)
+        .new_tunnel(peer, sanstun::TunnelConfig::default(), T0)
         .unwrap()
 }
 

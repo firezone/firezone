@@ -15,6 +15,7 @@ defmodule PortalAPI.OktaDirectoryControllerTest do
   describe "index/2" do
     test "returns error when not authorized", %{conn: conn} do
       conn = get(conn, "/okta_directories")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end
@@ -139,6 +140,7 @@ defmodule PortalAPI.OktaDirectoryControllerTest do
     test "returns error when not authorized", %{conn: conn, account: account} do
       directory = okta_directory_fixture(account: account)
       conn = get(conn, "/okta_directories/#{directory.id}")
+
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)
     end

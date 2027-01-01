@@ -5,6 +5,10 @@ defmodule Portal.LogSinkCursor do
   new entries forever; a `:backfill` row walks the history that existed when
   the sink was first synced, bounded by `until_seq`, and is done when
   `completed_at` is set.
+
+  `cursor_at` is the latest partition-key time delivered on a `:live` row of a
+  stream whose rows are written in about that order. The next page only reads
+  partitions from shortly before it.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -25,6 +29,7 @@ defmodule Portal.LogSinkCursor do
     field :phase, Ecto.Enum, values: ~w[live backfill]a, primary_key: true
 
     field :cursor, :integer, default: 0
+    field :cursor_at, :utc_datetime_usec
     field :until_seq, :integer
     field :synced_count, :integer, default: 0
     field :dropped_count, :integer, default: 0

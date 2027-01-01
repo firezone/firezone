@@ -54,12 +54,13 @@ impl TlsConfig {
     /// Builds a configuration that trusts `roots`.
     pub fn new(roots: RootCertStore) -> Self {
         // An explicit provider cannot panic for lack of a process-default one.
-        let mut config =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .expect("ring supports the default protocol versions")
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        let mut config = ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("aws-lc-rs supports the default protocol versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
         Self(Arc::new(config))
@@ -289,9 +290,11 @@ async fn connect_one(
         let mut builder =
             hyper::client::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
         builder.timer(hyper_util::rt::TokioTimer::default());
-        builder.keep_alive_timeout(Duration::from_secs(1));
-        builder.keep_alive_while_idle(true);
-        builder.keep_alive_interval(Some(Duration::from_secs(5)));
+        builder.keep_alive_timeout(Duration::from_secs(2));
+        // Wakes up the device (and its radio) for nothing otherwise.
+        // The first request after an idle period sends a PING right away, so a dead connection is still detected.
+        builder.keep_alive_while_idle(false);
+        builder.keep_alive_interval(Some(Duration::from_secs(2)));
 
         let (sender, conn) = builder
             .handshake::<_, Full<Bytes>>(io)

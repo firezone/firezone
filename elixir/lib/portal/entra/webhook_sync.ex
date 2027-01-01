@@ -180,7 +180,15 @@ defmodule Portal.Entra.WebhookSync do
 
   defp resync_group(directory, access_token, synced_at, group_id, group_name, fetched) do
     Entra.Sync.batch_upsert_groups(directory, synced_at, [%{idp_id: group_id, name: group_name}])
-    Entra.Sync.sync_group_members(directory, access_token, synced_at, group_id, group_name, fetched)
+
+    Entra.Sync.sync_group_members(
+      directory,
+      access_token,
+      synced_at,
+      group_id,
+      group_name,
+      fetched
+    )
   end
 
   # Parents come from the nesting recorded at sync time, not from Graph. One

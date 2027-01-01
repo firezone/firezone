@@ -144,7 +144,10 @@ defmodule PortalAPI.Integrations.AzureCommunicationServices.WebhookControllerTes
       conn =
         conn
         |> put_req_header("content-type", "application/json")
-        |> Map.update!(:req_headers, &[{"aeg-event-type", "Notification"}, {"aeg-event-type", "Notification"} | &1])
+        |> Map.update!(
+          :req_headers,
+          &[{"aeg-event-type", "Notification"}, {"aeg-event-type", "Notification"} | &1]
+        )
         |> post("/integrations/azure_communication_services/webhooks", notification_payload())
 
       assert response(conn, 400) == "Bad Request: invalid aeg-event-type header"

@@ -81,7 +81,8 @@ defmodule Portal.Okta.Webhooks do
       :ok
     else
       _ ->
-        Logger.warning("Refusing an Okta verification with a missing or invalid secret or directory",
+        Logger.warning(
+          "Refusing an Okta verification with a missing or invalid secret or directory",
           okta_directory_id: directory_id
         )
 
@@ -139,10 +140,18 @@ defmodule Portal.Okta.Webhooks do
   defp parse_event(directory, %{"eventType" => type, "target" => targets})
        when is_binary(type) and is_list(targets) do
     cond do
-      String.starts_with?(type, ["group.lifecycle.", "group.profile.", "group.application_assignment."]) ->
+      String.starts_with?(type, [
+        "group.lifecycle.",
+        "group.profile.",
+        "group.application_assignment."
+      ]) ->
         for id <- target_ids(targets, "UserGroup"), do: {"group", id, type in @admits_new_groups}
 
-      String.starts_with?(type, ["user.", "group.user_membership.", "application.user_membership."]) ->
+      String.starts_with?(type, [
+        "user.",
+        "group.user_membership.",
+        "application.user_membership."
+      ]) ->
         for id <- target_ids(targets, "User"), do: {"user", id, type in @admits_new_users}
 
       true ->
@@ -168,7 +177,10 @@ defmodule Portal.Okta.Webhooks do
   defp event_type(_event), do: nil
 
   defp target_ids(targets, type) do
-    for %{"type" => ^type, "id" => id} <- targets, is_binary(id), Regex.match?(@okta_id, id), do: id
+    for %{"type" => ^type, "id" => id} <- targets,
+        is_binary(id),
+        Regex.match?(@okta_id, id),
+        do: id
   end
 
   # Most events in an org concern users and groups this directory never

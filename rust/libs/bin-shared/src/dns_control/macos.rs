@@ -11,9 +11,7 @@ pub enum DnsControlMethod {
 }
 
 impl DnsController {
-    pub fn deactivate(&mut self) -> Result<()> {
-        bail!("Not implemented")
-    }
+    pub fn deactivate(&mut self) {}
 
     #[expect(
         clippy::unused_async,

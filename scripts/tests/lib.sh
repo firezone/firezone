@@ -54,7 +54,7 @@ online = Portal.Presence.Devices.Account.list(account_id)
 [client_id | _] = for {id, %{metas: [%{type: :client} | _]}} <- online, do: id
 resource = Portal.Repo.get_by!(Portal.Resource, account_id: account_id, name: \"$resource_name\")
 
-PortalAPI.Gateway.Channel.revoke_pair_access(gateway_id, client_id, resource.id)
+PortalAPI.Gateway.Protocol.revoke_pair_access(gateway_id, client_id, resource.id)
 "
 }
 

@@ -132,8 +132,11 @@ defmodule Portal.Analytics.ConfigurationChanges do
     |> Enum.chunk_every(@batch_size)
     |> Enum.each(fn batch ->
       case PostHog.batch(batch) do
-        :ok -> :ok
-        {:error, reason} -> Logger.warning("PostHog configuration changes failed", reason: inspect(reason))
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("PostHog configuration changes failed", reason: inspect(reason))
       end
     end)
   end

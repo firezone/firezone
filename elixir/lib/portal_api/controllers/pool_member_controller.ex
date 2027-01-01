@@ -29,11 +29,19 @@ defmodule PortalAPI.PoolMemberController do
         description: "Resource ID",
         example: "00000000-0000-0000-0000-000000000000"
       ],
-      limit: [in: :query, description: "Limit Pool Members returned", schema: PortalAPI.Pagination.limit_schema(), example: 10],
+      limit: [
+        in: :query,
+        description: "Limit Pool Members returned",
+        schema: PortalAPI.Pagination.limit_schema(),
+        example: 10
+      ],
       page_cursor: [in: :query, description: "Next/Prev page cursor", type: :string]
     ],
     responses:
-      [ok: {"Pool Member Response", "application/json", PortalAPI.Schemas.PoolMember.ListResponse}] ++
+      [
+        ok:
+          {"Pool Member Response", "application/json", PortalAPI.Schemas.PoolMember.ListResponse}
+      ] ++
         ProblemDetails.responses([
           :bad_request,
           :unauthorized,
@@ -273,7 +281,7 @@ defmodule PortalAPI.PoolMemberController do
 
     def list_devices(subject, opts \\ []) do
       from(d in Device, as: :devices)
-      |> where([devices: d], d.type == :client)
+      |> where(^DeviceMembershipCriteria.targets())
       |> Safe.scoped(subject)
       |> Safe.list(__MODULE__, opts)
     end
@@ -334,7 +342,8 @@ defmodule PortalAPI.PoolMemberController do
     end
 
     defp existing_client_device_ids(device_ids, subject) do
-      from(d in Device, where: d.id in ^device_ids and d.type == :client, select: d.id)
+      from(d in Device, as: :devices, where: d.id in ^device_ids, select: d.id)
+      |> where(^DeviceMembershipCriteria.targets())
       |> Safe.scoped(subject)
       |> Safe.all()
     end

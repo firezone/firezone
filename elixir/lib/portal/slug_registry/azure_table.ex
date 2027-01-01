@@ -97,7 +97,9 @@ defmodule Portal.SlugRegistry.AzureTable do
   defp query(filter), do: query(filter, [], nil)
 
   defp query(filter, acc, continuation) do
-    params = [{"$filter", filter}, {"$select", "RowKey,AccountId,Region,InsertedAt"}] ++ (continuation || [])
+    params =
+      [{"$filter", filter}, {"$select", "RowKey,AccountId,Region,InsertedAt"}] ++
+        (continuation || [])
 
     case request(:get, "/#{@table}()", params: params) do
       {:ok, %{status: 200, body: %{"value" => rows}, headers: headers}} ->

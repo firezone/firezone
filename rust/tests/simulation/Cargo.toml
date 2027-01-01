@@ -14,6 +14,7 @@ anyhow = { workspace = true }
 arbitrary = { workspace = true }
 bufferpool = { workspace = true }
 bytecodec = { workspace = true }
+clock = { workspace = true }
 connlib-model = { workspace = true }
 derive_more = { workspace = true, features = ["debug"] }
 dns-over-tcp = { workspace = true }
@@ -24,10 +25,12 @@ hex = { workspace = true }
 ip-packet = { workspace = true }
 ip_network = { workspace = true }
 ip_network_table = { workspace = true }
+is = { workspace = true }
 itertools = { workspace = true, features = ["use_std"] }
-jiff = { workspace = true, features = ["std"] }
+jiff = { workspace = true }
 l3-tcp = { workspace = true }
 rand = { workspace = true }
+relay-client-proto = { workspace = true }
 relay-server-proto = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 serde_json = { workspace = true }
@@ -35,6 +38,7 @@ sha2 = { workspace = true }
 smallvec = { workspace = true }
 snownet = { workspace = true }
 socket-factory = { workspace = true }
+special-use-ip = { workspace = true }
 stun_codec = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }

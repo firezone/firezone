@@ -4,7 +4,7 @@ use super::{
     model_gateway::ModelGateway,
     probe::{
         Answer, DnsNatObservation, DnsNatSessions, ExpectedOutcome, ExpectedProbe,
-        InvalidDnsNatObservation, KnownLoss, ProbeId, ProbeProtocol, ProbeRequest, ProbeTrace,
+        InvalidDnsNatObservation, ProbeId, ProbeProtocol, ProbeRequest, ProbeTrace,
         ReceivedRequest, ReceivedResponse, RejectionRemote, RejectionResponse, Remote,
         RemoteResponse, Route, SubmittedRequest, TraceRequirement, remote_response,
     },
@@ -18,13 +18,13 @@ use super::{
 use connlib_model::{ClientId, GatewayId, ResourceId, ResourceStatus, ResourceView};
 use ip_packet::{Icmpv4Type, Icmpv6Type, IpPacket, Layer4Protocol};
 use itertools::Itertools;
+use jiff::{SignedDuration, Timestamp};
 use std::{
     collections::BTreeMap,
     fmt,
     marker::PhantomData,
     net::IpAddr,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
 };
 use tracing::{Level, Subscriber};
 use tracing_subscriber::Layer;
@@ -106,8 +106,8 @@ fn assert_probes(
             trace.completed_streams.as_slice(),
         ) {
             // TODO: Remove with classic ICE.
-            (TraceRequirement::ExactOrLoss(reason), [], [], []) => {
-                tracing::debug!(target: "assertions", id = ?expected.id, ?reason, "Probe has only its request submission where loss is allowed");
+            (TraceRequirement::ExactOrLoss, [], [], []) => {
+                tracing::debug!(target: "assertions", id = ?expected.id, "Probe has only its request submission where loss is allowed");
                 continue;
             }
             (_, [], [], []) if dns_nat_limited => {
@@ -123,7 +123,7 @@ fn assert_probes(
                 continue;
             }
             (TraceRequirement::Exact, _, _, _) => {}
-            (TraceRequirement::ExactOrLoss(_), _, _, _) => {}
+            (TraceRequirement::ExactOrLoss, _, _, _) => {}
         }
 
         match expected.outcome {
@@ -290,14 +290,6 @@ fn assert_round_trip(
         if trace.received_responses.is_empty() && response == RemoteResponse::Nothing {
             return;
         }
-        // TODO: Remove with classic ICE.
-        if trace.received_responses.is_empty()
-            && expected.trace_requirement
-                == TraceRequirement::ExactOrLoss(KnownLoss::WireGuardRekey)
-        {
-            tracing::debug!(target: "assertions", id = ?expected.id, "Probe response was lost during rekeying");
-            return;
-        }
 
         tracing::error!(target: "assertions", id = ?expected.id, observations = ?trace.observations, "Completed round trip does not have exactly one received response");
         return;
@@ -458,12 +450,15 @@ fn assert_flows_keep_their_dns_nat(observations: &[DnsNatObservation]) {
 }
 
 /// Asserts that the portal does not hand a node relays in a loop.
-fn assert_relays_are_not_handed_out_in_a_loop(node: impl fmt::Display, handed_out_at: &[Instant]) {
+fn assert_relays_are_not_handed_out_in_a_loop(
+    node: impl fmt::Display,
+    handed_out_at: &[Timestamp],
+) {
     const MAX_HANDOUTS_PER_MINUTE: usize = 10;
 
     if handed_out_at
         .windows(MAX_HANDOUTS_PER_MINUTE + 1)
-        .any(|w| w[MAX_HANDOUTS_PER_MINUTE] - w[0] < Duration::from_secs(60))
+        .any(|w| w[MAX_HANDOUTS_PER_MINUTE].duration_since(w[0]) < SignedDuration::from_secs(60))
     {
         tracing::error!(target: "assertions", %node, "Portal handed the node relays more than {MAX_HANDOUTS_PER_MINUTE} times within a minute");
     }
@@ -1059,6 +1054,7 @@ fn assert_udp_dns_packets_properties(model_client: &ModelClient, real_client: &R
             (Some(client_sent_query), Some(client_received_response)) => {
                 assert_correct_src_and_dst_ips(client_sent_query, client_received_response);
                 assert_correct_src_and_dst_udp_ports(client_sent_query, client_received_response);
+                assert_udp_dns_response_fits(client_sent_query, client_received_response);
             }
             (Some(_), None) => {
                 tracing::error!(target: "assertions", ?responses, "❌ Missing UDP DNS response on client");
@@ -1139,6 +1135,18 @@ fn assert_correct_src_and_dst_ips(
         tracing::error!(target: "assertions", %req_src, %res_dst, "❌ req src IP != res dst IP");
     } else {
         tracing::info!(target: "assertions", ip = %req_src, "✅ req src IP == res dst IP");
+    }
+}
+
+fn assert_udp_dns_response_fits(client_sent_query: &IpPacket, client_received_response: &IpPacket) {
+    let query = dns_types::Query::parse(client_sent_query.as_udp().unwrap().payload()).unwrap();
+    let max_len = usize::from(query.max_udp_response_len().get());
+    let len = client_received_response.as_udp().unwrap().payload().len();
+
+    if len > max_len {
+        tracing::error!(target: "assertions", %len, %max_len, "❌ UDP DNS response exceeds the query's limit");
+    } else {
+        tracing::info!(target: "assertions", %len, %max_len, "✅ UDP DNS response fits the query's limit");
     }
 }
 

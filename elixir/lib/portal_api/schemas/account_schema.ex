@@ -85,7 +85,6 @@ defmodule PortalAPI.Schemas.Account do
     })
 
     def map(%Portal.Account{limit_usage: usage}, _map), do: %{limits: usage}
-
   end
 
   defmodule Response do

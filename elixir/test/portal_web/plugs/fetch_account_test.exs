@@ -21,7 +21,8 @@ defmodule PortalWeb.Plugs.FetchAccountTest do
 
     test "sends a GET for a slug another region holds to that region", %{conn: conn} do
       stub_registry(fn
-        %{method: "GET"} = conn -> Req.Test.json(conn, entity("eu-acme", Ecto.UUID.generate(), "eu"))
+        %{method: "GET"} = conn ->
+          Req.Test.json(conn, entity("eu-acme", Ecto.UUID.generate(), "eu"))
       end)
 
       conn =
@@ -37,7 +38,8 @@ defmodule PortalWeb.Plugs.FetchAccountTest do
     test "skips the registry for a segment that cannot be a slug", %{conn: conn} do
       stub_registry(fn _conn -> flunk("unexpected registry request") end)
 
-      conn = conn |> Map.put(:path_info, ["/.aws/credentials", "sign_in"]) |> FetchAccount.call([])
+      conn =
+        conn |> Map.put(:path_info, ["/.aws/credentials", "sign_in"]) |> FetchAccount.call([])
 
       refute conn.halted
       refute Map.has_key?(conn.assigns, :account)
@@ -46,7 +48,10 @@ defmodule PortalWeb.Plugs.FetchAccountTest do
     test "keeps going for a slug nobody holds", %{conn: conn} do
       stub_registry(fn _conn -> :default end)
 
-      conn = conn |> Map.put(:path_info, ["nobody-#{System.unique_integer([:positive])}", "sites"]) |> FetchAccount.call([])
+      conn =
+        conn
+        |> Map.put(:path_info, ["nobody-#{System.unique_integer([:positive])}", "sites"])
+        |> FetchAccount.call([])
 
       refute conn.halted
       refute Map.has_key?(conn.assigns, :account)
@@ -57,7 +62,11 @@ defmodule PortalWeb.Plugs.FetchAccountTest do
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          conn = conn |> Map.put(:path_info, ["down-#{System.unique_integer([:positive])}", "sites"]) |> FetchAccount.call([])
+          conn =
+            conn
+            |> Map.put(:path_info, ["down-#{System.unique_integer([:positive])}", "sites"])
+            |> FetchAccount.call([])
+
           refute conn.halted
         end)
 
@@ -67,7 +76,11 @@ defmodule PortalWeb.Plugs.FetchAccountTest do
     test "does not redirect a POST", %{conn: conn} do
       stub_registry(fn _conn -> flunk("must not look up the registry") end)
 
-      conn = conn |> Map.put(:method, "POST") |> Map.put(:path_info, ["eu-acme", "sites"]) |> FetchAccount.call([])
+      conn =
+        conn
+        |> Map.put(:method, "POST")
+        |> Map.put(:path_info, ["eu-acme", "sites"])
+        |> FetchAccount.call([])
 
       refute conn.halted
     end

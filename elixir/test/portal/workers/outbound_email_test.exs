@@ -90,10 +90,11 @@ defmodule Portal.Workers.OutboundEmailTest do
         |> Req.Test.json(%{"id" => "acs-partial-send", "status" => "Running"})
       end)
 
-      args = put_in(queued_args(account.id), ["request", "to"], [
-        %{"name" => "", "address" => "to@test.com"},
-        %{"name" => "", "address" => "suppressed@test.com"}
-      ])
+      args =
+        put_in(queued_args(account.id), ["request", "to"], [
+          %{"name" => "", "address" => "to@test.com"},
+          %{"name" => "", "address" => "suppressed@test.com"}
+        ])
 
       assert :ok = perform_job(Worker, args)
 
@@ -231,7 +232,11 @@ defmodule Portal.Workers.OutboundEmailTest do
       test_pid = self()
 
       Req.Test.stub(Swoosh.Adapters.Resend, fn conn ->
-        send(test_pid, {:resend_request, conn.request_path, request_header(conn, "idempotency-key")})
+        send(
+          test_pid,
+          {:resend_request, conn.request_path, request_header(conn, "idempotency-key")}
+        )
+
         Req.Test.json(conn, %{"id" => "resend-message-42"})
       end)
 
@@ -281,7 +286,10 @@ defmodule Portal.Workers.OutboundEmailTest do
 
       for address <- ["a@test.com", "b@test.com"] do
         entry =
-          Repo.get_by!(Portal.OutboundEmail, account_id: account.id, message_id: "resend-#{address}")
+          Repo.get_by!(Portal.OutboundEmail,
+            account_id: account.id,
+            message_id: "resend-#{address}"
+          )
 
         assert entry.recipients == [address]
       end
@@ -348,10 +356,12 @@ defmodule Portal.Workers.OutboundEmailTest do
     }
   end
 
-  defp configure_acs_secondary(req_opts \\ [
-         plug: {Req.Test, Portal.AzureCommunicationServices},
-         retry: false
-       ]) do
+  defp configure_acs_secondary(
+         req_opts \\ [
+           plug: {Req.Test, Portal.AzureCommunicationServices},
+           retry: false
+         ]
+       ) do
     Portal.Config.put_env_override(:portal, Portal.Mailer.Secondary,
       adapter: Swoosh.Adapters.AzureCommunicationServices,
       endpoint: "https://acs.example.com",

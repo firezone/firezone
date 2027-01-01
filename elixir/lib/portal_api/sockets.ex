@@ -8,38 +8,6 @@ defmodule PortalAPI.Sockets do
   alias PortalAPI.ProblemDetails
   alias __MODULE__.Database
 
-  @x509_rejection_details %{
-    invalid_certificate:
-      "The client certificate is malformed or exceeds the supported size limit.",
-    invalid_x509_identity:
-      "The client certificate contains invalid or incomplete X.509 user identity claims.",
-    malformed_cert_issuer: "The client certificate contains a malformed issuer.",
-    malformed_cert_serial: "The client certificate contains a malformed serial number.",
-    missing_client_auth_eku:
-      "The client certificate is not valid for TLS client authentication.",
-    missing_digital_signature_key_usage:
-      "The client certificate does not permit digital signatures.",
-    no_device_identifiers:
-      "The client certificate does not contain a supported device identifier.",
-    no_trust_anchors:
-      "The Firezone account identified by the client certificate has no trust anchors configured.",
-    outside_validity_window: "The client certificate is expired or not yet valid.",
-    untrusted_chain:
-      "The client certificate was not issued by a certificate authority trusted by this Firezone account.",
-    x509_account_disabled: "The Firezone account identified by the client certificate is disabled.",
-    x509_account_not_found:
-      "The client certificate identifies a Firezone account that does not exist.",
-    x509_authentication_disabled:
-      "X.509 user authentication is disabled for the Firezone account identified by the client certificate.",
-    x509_authentication_not_found:
-      "X.509 user authentication is not configured for the Firezone account identified by the client certificate.",
-    x509_user_disabled: "The user identified by the client certificate is disabled.",
-    x509_user_not_found:
-      "The client certificate identifies a user that does not exist in the identified Firezone account.",
-    x509_user_type_not_allowed:
-      "The user identified by the client certificate cannot authenticate using X.509."
-  }
-
   # Versions that retry a 429 (#11594). Older ones stop for good on a 429, so
   # they get a 503 instead. Relays always run a current build.
   @retries_on_429_since %{
@@ -50,6 +18,18 @@ defmodule PortalAPI.Sockets do
     "gateway" => "1.5.0",
     "relay" => "0.0.0"
   }
+
+  @doc """
+  Returns the protocol version of a socket or channel module: the `N` of
+  its `VN` segment, or 1 for the unversioned module.
+  """
+  @spec protocol_version(module()) :: pos_integer()
+  def protocol_version(module) do
+    Enum.find_value(Module.split(module), 1, fn
+      "V" <> version -> String.to_integer(version)
+      _segment -> nil
+    end)
+  end
 
   @doc """
   Extracts the token from connection parameters or headers.
@@ -117,20 +97,6 @@ defmodule PortalAPI.Sockets do
           "authority. Please contact your administrator."
       )
 
-  def handle_error(conn, :x509_user_not_authorized),
-    do:
-      ProblemDetails.send_with_code(
-        conn,
-        403,
-        :x509_user_not_authorized,
-        "This device's certificate does not identify an active user authorized to access " <>
-          "this Firezone account. Please contact your administrator."
-      )
-
-  def handle_error(conn, reason) when is_map_key(@x509_rejection_details, reason) do
-    ProblemDetails.send_with_code(conn, 403, reason, Map.fetch!(@x509_rejection_details, reason))
-  end
-
   def handle_error(conn, :device_identity_conflict),
     do:
       ProblemDetails.send_with_code(
@@ -141,6 +107,64 @@ defmodule PortalAPI.Sockets do
           "registered under the same MDM device ID. Please contact your administrator."
       )
 
+  def handle_error(conn, :device_certificate_invalid),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        403,
+        :device_certificate_invalid,
+        "The device certificate is not from the current device CA of this account, or it " <>
+          "expired. Get a new certificate and connect again."
+      )
+
+  def handle_error(conn, :device_certificate_required),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        403,
+        :device_certificate_required,
+        "This device has a device key. Connect with its certificate."
+      )
+
+  def handle_error(conn, :device_key_conflict),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_key_conflict,
+        "This device key or token belongs to a different device. Please contact your " <>
+          "administrator."
+      )
+
+  def handle_error(conn, :device_key_in_use),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_key_in_use,
+        "Another connection uses this device key. If this machine is a copy of another " <>
+          "machine, clear its state directory."
+      )
+
+  def handle_error(conn, :enrollment_limit_reached),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :enrollment_limit_reached,
+        "This token has enrolled as many devices as its limit allows. Delete a device or " <>
+          "use another token."
+      )
+
+  def handle_error(conn, :device_in_use),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        409,
+        :device_in_use,
+        "Another device with this FIREZONE_ID is connected. Give each device its own FIREZONE_ID."
+      )
+
   def handle_error(conn, :invalid_proto_range),
     do:
       ProblemDetails.send_with_code(
@@ -148,6 +172,15 @@ defmodule PortalAPI.Sockets do
         400,
         :invalid_proto_range,
         "proto_min and proto_max must be whole numbers with proto_min no larger than proto_max"
+      )
+
+  def handle_error(conn, :invalid_stamp_secret),
+    do:
+      ProblemDetails.send_with_code(
+        conn,
+        400,
+        :invalid_stamp_secret,
+        "X-Stamp-Secret must be between 1 and 256 bytes"
       )
 
   def handle_error(conn, :conflict),
@@ -347,9 +380,15 @@ defmodule PortalAPI.Sockets do
           where: pa.expires_at > ^now
         )
 
-      from(pa in active, where: pa.initiating_device_id == ^device_id, select: pa.receiving_device_id)
+      from(pa in active,
+        where: pa.initiating_device_id == ^device_id,
+        select: pa.receiving_device_id
+      )
       |> union(
-        ^from(pa in active, where: pa.receiving_device_id == ^device_id, select: pa.initiating_device_id)
+        ^from(pa in active,
+          where: pa.receiving_device_id == ^device_id,
+          select: pa.initiating_device_id
+        )
       )
       |> Portal.Safe.unscoped()
       |> Portal.Safe.all()

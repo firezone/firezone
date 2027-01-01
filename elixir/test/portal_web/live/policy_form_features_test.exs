@@ -13,7 +13,11 @@ defmodule PortalWeb.PolicyFormFeaturesTest do
         {true, true, nil}
       ] do
     test "#{page} form with conditions=#{conditions?} and posture=#{posture?}", %{conn: conn} do
-      account = account_fixture(features: %{policy_conditions: unquote(conditions?), device_posture: unquote(posture?)})
+      account =
+        account_fixture(
+          features: %{policy_conditions: unquote(conditions?), device_posture: unquote(posture?)}
+        )
+
       actor = admin_actor_fixture(account: account)
       resource = resource_fixture(account: account)
       group = group_fixture(account: account)
@@ -47,7 +51,6 @@ defmodule PortalWeb.PolicyFormFeaturesTest do
         {:ok, lv, _html} = live(conn, ~p"/#{account}/groups/#{group.id}?tab=resources")
         render_click(lv, "open_grant_resource_form")
     end
-
   end
 
   defp assert_locked_state(locked_sections, document, html, locked) do
@@ -62,6 +65,5 @@ defmodule PortalWeb.PolicyFormFeaturesTest do
       refute html =~ "Upgrade to Unlock"
       assert html =~ ~s(name="policy[postures]")
     end
-
   end
 end

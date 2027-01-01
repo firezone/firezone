@@ -2,7 +2,7 @@ defmodule PortalWeb.Router do
   use PortalWeb, :router
 
   pipeline :public do
-    plug :accepts, ["html", "xml"]
+    plug :accepts, ["html"]
     plug :fetch_session
     plug PortalWeb.WebsiteAttribution
     plug PortalWeb.Cookie.SignUpBrowser
@@ -35,8 +35,12 @@ defmodule PortalWeb.Router do
     Plug.Conn.delete_resp_cookie(conn, "fz_recent_account_ids", cookie_opts)
   end
 
+  pipeline :xml do
+    plug :accepts, ["xml"]
+  end
+
   scope "/browser", PortalWeb do
-    pipe_through :public
+    pipe_through :xml
 
     get "/config.xml", BrowserController, :config
   end
@@ -48,6 +52,7 @@ defmodule PortalWeb.Router do
     get "/find_account", HomeController, :find_account
     post "/sign_in", HomeController, :redirect_to_sign_in
     post "/sign_in/recent_accounts/:account_id/remove", HomeController, :remove_recent_account
+    get "/sign_in/client_callback", SignInController, :client_callback
     post "/", HomeController, :redirect_to_sign_in
   end
 
@@ -356,6 +361,9 @@ defmodule PortalWeb.Router do
       live "/policies/:id/edit", Policies, :edit
       live "/policies/:id", Policies, :show
 
+      # Access map
+      live "/access/map", AccessMap
+
       # Audit
       scope "/logs", Logs do
         live "/change_logs", ChangeLogs
@@ -372,6 +380,9 @@ defmodule PortalWeb.Router do
         live "/profile", Profile
         live "/account", Account
         live "/account/usage/:item", Account, :usage
+        live "/account/swag", Account, :swag
+        live "/account/billing_address", Account, :billing_address
+        live "/account/billing_email", Account, :billing_email
 
         scope "/api_clients", ApiClients do
           live "/", Index

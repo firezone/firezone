@@ -99,7 +99,9 @@ defmodule PortalAPI.Integrations.Google.WebhookControllerTest do
       conn: conn,
       directory: directory
     } do
-      executing_job(Google.Sync.new(%{account_id: directory.account_id, directory_id: directory.id}))
+      executing_job(
+        Google.Sync.new(%{account_id: directory.account_id, directory_id: directory.id})
+      )
 
       conn = post_notification(conn, directory, "delete", user("user-unknown"))
 

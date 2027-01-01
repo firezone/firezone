@@ -6,7 +6,7 @@
 //! Notifications are shown natively: as toasts via WinRT on Windows and via
 //! the `org.freedesktop.Notifications` D-Bus interface on Linux. macOS only
 //! has a stub because the production macOS client is a native app; the stub
-//! exists so the Tauri UI can be developed on a Mac.
+//! exists so the GUI can be developed on a Mac.
 
 use anyhow::Result;
 use url::Url;

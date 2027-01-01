@@ -57,6 +57,7 @@ defmodule PortalWeb do
         layout: Keyword.get(unquote(opts), :layout, {PortalWeb.Layouts, :app})
 
       alias PortalWeb.LiveTable
+      alias PortalWeb.Reauthentication
 
       unquote(html_helpers())
 
@@ -66,13 +67,14 @@ defmodule PortalWeb do
           {:noreply, socket}
         end
       end
-
     end
   end
 
   def live_component do
     quote do
       use Phoenix.LiveComponent
+
+      alias PortalWeb.Reauthentication
 
       unquote(html_helpers())
     end
@@ -147,7 +149,17 @@ defmodule PortalWeb do
   def components do
     quote do
       use Gettext, backend: PortalWeb.Gettext
-      alias PortalWeb.Components.{Authorization, Core, Form, Navigation, Page, ResourceType, Table}
+
+      alias PortalWeb.Components.{
+        Authorization,
+        Core,
+        Form,
+        Navigation,
+        Page,
+        ResourceType,
+        Table
+      }
+
       alias PortalWeb.Components.JSON, as: JSONView
     end
   end

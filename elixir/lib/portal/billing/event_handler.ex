@@ -13,7 +13,7 @@ defmodule Portal.Billing.EventHandler do
   @subscription_events ["created", "resumed"]
   # Self-serve plans. Moving between them is not a new enrollment.
   @enrollment_plans [:team, :business]
-  @region_transfer_reason "Region transfer in progress"
+  @region_transfer_reason Portal.Account.region_transfer_reason()
 
   def handle_event(%{"object" => "event"} = event) do
     process_event_with_lock(event)
@@ -25,7 +25,11 @@ defmodule Portal.Billing.EventHandler do
   """
   def sync_region_transfer_subscription(account_id, subscription) do
     with_current_account(subscription["customer"], fn
-      %Portal.Account{id: ^account_id, is_disabled: true, disabled_reason: @region_transfer_reason} ->
+      %Portal.Account{
+        id: ^account_id,
+        is_disabled: true,
+        disabled_reason: @region_transfer_reason
+      } ->
         with {:ok, attrs} <- build_subscription_update_attrs(subscription),
              {:ok, account} <- Database.update_account_by_id(account_id, attrs) do
           Billing.evaluate_account_limits(account)
@@ -34,6 +38,18 @@ defmodule Portal.Billing.EventHandler do
       _account ->
         {:error, :not_in_transfer}
     end)
+  end
+
+  @doc """
+  Builds the plan attributes that the webhook of `subscription` would apply to
+  its account: limits, features and Stripe metadata. Sign-up uses them to
+  insert the account with its plan already applied.
+  """
+  @spec subscription_attrs(map()) :: {:ok, map()} | {:error, term()}
+  def subscription_attrs(subscription) do
+    with {:ok, attrs} <- build_subscription_update_attrs(subscription) do
+      {:ok, Map.drop(attrs, [:is_disabled, :disabled_reason])}
+    end
   end
 
   @doc """
@@ -49,9 +65,10 @@ defmodule Portal.Billing.EventHandler do
   defp process_event_with_lock(event) do
     customer_id = extract_customer_id(event)
 
-    result = Database.with_customer_lock(customer_id, fn ->
-      process_event(event, customer_id)
-    end)
+    result =
+      Database.with_customer_lock(customer_id, fn ->
+        process_event(event, customer_id)
+      end)
 
     # Dispatch only after the billing transaction has committed.
     case result do
@@ -61,10 +78,14 @@ defmodule Portal.Billing.EventHandler do
           get_in(event, ["data", "object", "id"]),
           event["created"]
         )
+
         {:ok, processed_event}
 
-      {:ok, {processed_event, nil}} -> {:ok, processed_event}
-      other -> other
+      {:ok, {processed_event, nil}} ->
+        {:ok, processed_event}
+
+      other ->
+        other
     end
   end
 
@@ -82,6 +103,8 @@ defmodule Portal.Billing.EventHandler do
         {:ok, event}
 
       # Retrying cannot help, so the event is acknowledged to stop Stripe redelivering it.
+      # Sign-up inserts the account with its subscription already applied, so a
+      # `customer.subscription.created` event that arrives before the account commits loses nothing.
       {:error, :account_not_found} ->
         Logger.warning("Skipping stripe event for an account that does not exist",
           event_id: event["id"],
@@ -109,7 +132,11 @@ defmodule Portal.Billing.EventHandler do
       Billing.plan_type(account) in @enrollment_plans and
       (Billing.plan_type(previous_account) not in @enrollment_plans or
          not is_nil(previous_account.metadata.stripe.trial_ends_at) or
-         previous_account.metadata.stripe.subscription_status in ["trialing", "incomplete", "incomplete_expired"])
+         previous_account.metadata.stripe.subscription_status in [
+           "trialing",
+           "incomplete",
+           "incomplete_expired"
+         ])
   end
 
   defp check_event_processing_eligibility(event, customer_id) do
@@ -240,7 +267,13 @@ defmodule Portal.Billing.EventHandler do
       "metadata" => customer_metadata
     } = customer_data
 
-    attrs = build_customer_update_attrs(customer_metadata, customer_name, customer_email)
+    attrs =
+      build_customer_update_attrs(
+        customer_metadata,
+        customer_name,
+        customer_email,
+        customer_data["address"]
+      )
 
     case update_account_by_stripe_customer_id(customer_id, attrs) do
       {:ok, account} ->
@@ -356,11 +389,11 @@ defmodule Portal.Billing.EventHandler do
   # We don't care about any other type of stripe events at this point
   defp handle_unknown_event(_event_type, _event_data), do: :ok
 
-  defp build_customer_update_attrs(customer_metadata, customer_name, customer_email) do
+  defp build_customer_update_attrs(customer_metadata, customer_name, customer_email, address) do
     %{
       name: customer_metadata["account_name"] || customer_name,
       legal_name: customer_name,
-      metadata: %{stripe: %{billing_email: customer_email}}
+      metadata: %{stripe: %{billing_email: customer_email, billing_address: address}}
     }
   end
 
@@ -628,7 +661,6 @@ defmodule Portal.Billing.EventHandler do
 
     # Create email provider
     {:ok, _email_provider} = Database.create_email_provider(account)
-    {:ok, _x509_provider} = Database.create_x509_provider(account)
 
     # Create admin user
     email = metadata["account_admin_email"] || account_email
@@ -855,8 +887,7 @@ defmodule Portal.Billing.EventHandler do
       Account,
       AuthProvider,
       EmailOTP,
-      Safe,
-      X509
+      Safe
     }
 
     def account_by_customer_id(customer_id) do
@@ -899,42 +930,6 @@ defmodule Portal.Billing.EventHandler do
       end
     end
 
-    # OTP 28 dialyzer is stricter about opaque types (MapSet) inside Ecto.Multi
-    @dialyzer {:no_opaque, create_x509_provider: 1}
-    def create_x509_provider(account) do
-      id = Ecto.UUID.generate()
-
-      parent_changeset =
-        cast(
-          %AuthProvider{},
-          %{account_id: account.id, id: id, type: :x509},
-          ~w[id account_id type]a
-        )
-
-      x509_changeset =
-        %X509.AuthProvider{}
-        |> cast(
-          %{
-            id: id,
-            account_id: account.id,
-            name: "X.509",
-            context: :clients_only,
-            is_disabled: true
-          },
-          ~w[id account_id name context is_disabled]a
-        )
-        |> X509.AuthProvider.changeset()
-
-      Ecto.Multi.new()
-      |> Ecto.Multi.insert(:auth_provider, parent_changeset)
-      |> Ecto.Multi.insert(:x509_provider, x509_changeset)
-      |> Safe.transact()
-      |> case do
-        {:ok, %{x509_provider: provider}} -> {:ok, provider}
-        {:error, _step, changeset, _changes} -> {:error, changeset}
-      end
-    end
-
     def insert(changeset) do
       Safe.unscoped(changeset)
       |> Safe.insert()
@@ -972,7 +967,7 @@ defmodule Portal.Billing.EventHandler do
           # of the new subscription in the destination and of the canceled one
           # in the source must not.
           attrs =
-            if account.is_disabled and account.disabled_reason == "Region transfer in progress",
+            if Account.in_region_transfer?(account),
               do: Map.drop(attrs, [:is_disabled, :disabled_reason]),
               else: attrs
 

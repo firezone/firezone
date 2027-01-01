@@ -53,6 +53,7 @@ defmodule Portal.Replication.SlotPoller do
   @setup_retry_interval :timer.seconds(5)
   @default_poll_interval 500
   @default_batch_size 500
+  @default_cluster_join_grace :timer.seconds(15)
 
   # Bounds a poll cycle and its decoding queries: peek and advance re-decode
   # WAL from the slot's restart_lsn, so a backlogged slot needs far longer
@@ -107,6 +108,7 @@ defmodule Portal.Replication.SlotPoller do
        consumer: consumer,
        config: config,
        consumer_state: nil,
+       started_at: System.monotonic_time(:millisecond),
        counter: 0,
        warning_threshold_exceeded?: false,
        error_threshold_exceeded?: false
@@ -172,6 +174,23 @@ defmodule Portal.Replication.SlotPoller do
   # only after the batch's effects are flushed and while leadership is still
   # held, so another poller cannot peek while the advance has the slot active.
   defp poll(state) do
+    if awaiting_cluster?(state) do
+      {state, true}
+    else
+      poll_as_leader(state)
+    end
+  end
+
+  # With a cluster adapter configured, a node that has not met any peer yet
+  # would deliver the changes it consumes to nobody and still advance the
+  # slot. It waits for a peer, or for the grace period to pass on a node
+  # that is alone.
+  defp awaiting_cluster?(state) do
+    state.config.cluster_join_grace > 0 and Node.list() == [] and
+      System.monotonic_time(:millisecond) - state.started_at < state.config.cluster_join_grace
+  end
+
+  defp poll_as_leader(state) do
     Database.with_leadership(lock_key(state.config), state.config.processing_timeout, fn ->
       {state, drained?, ack_lsn} = run_cycle(state)
 
@@ -293,7 +312,10 @@ defmodule Portal.Replication.SlotPoller do
         state
       else
         {op, table, old_data, data} = transform(msg, relations)
-        consumer_state = state.consumer.on_write(state.consumer_state, lsn, op, table, old_data, data)
+
+        consumer_state =
+          state.consumer.on_write(state.consumer_state, lsn, op, table, old_data, data)
+
         %{state | consumer_state: consumer_state, counter: state.counter + 1}
       end
 
@@ -505,6 +527,14 @@ defmodule Portal.Replication.SlotPoller do
     "#{config.slot_name}/#{config.region}"
   end
 
+  defp cluster_join_grace(config) do
+    if is_nil(Portal.Config.fetch_env!(:portal, Portal.Cluster)[:adapter]) do
+      0
+    else
+      Keyword.get(config, :cluster_join_grace, @default_cluster_join_grace)
+    end
+  end
+
   defp load_config(consumer) do
     config = Portal.Config.fetch_env!(:portal, consumer)
 
@@ -520,7 +550,8 @@ defmodule Portal.Replication.SlotPoller do
       warning_threshold: Keyword.fetch!(config, :warning_threshold),
       error_threshold: Keyword.fetch!(config, :error_threshold),
       status_log_interval: Keyword.get(config, :status_log_interval, :timer.minutes(1)),
-      setup_retry_interval: Keyword.get(config, :setup_retry_interval, @setup_retry_interval)
+      setup_retry_interval: Keyword.get(config, :setup_retry_interval, @setup_retry_interval),
+      cluster_join_grace: cluster_join_grace(config)
     }
   end
 

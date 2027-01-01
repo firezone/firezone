@@ -41,6 +41,7 @@ defmodule Portal.AuthenticationTest do
       assert db_token.account_id == account.id
       assert db_token.actor_id == service_account.id
       assert DateTime.truncate(db_token.expires_at, :second) == one_day
+      assert db_token.enrollment_limit == nil
     end
 
     test "token can be used multiple times" do
@@ -86,7 +87,11 @@ defmodule Portal.AuthenticationTest do
       expires_at = DateTime.add(DateTime.utc_now(), 1, :day)
 
       assert_raise FunctionClauseError, fn ->
-        create_non_interactive_client_token(regular_user, %{expires_at: expires_at}, admin_subject)
+        create_non_interactive_client_token(
+          regular_user,
+          %{expires_at: expires_at},
+          admin_subject
+        )
       end
 
       refute Repo.get_by(Portal.DeviceToken, actor_id: regular_user.id)
@@ -127,7 +132,11 @@ defmodule Portal.AuthenticationTest do
       assert {:ok, encoded_token} =
                create_api_token(
                  api_client,
-                 %{"name" => "test-token", "expires_at" => one_day, "scopes" => Portal.Scope.all()},
+                 %{
+                   "name" => "test-token",
+                   "expires_at" => one_day,
+                   "scopes" => Portal.Scope.all()
+                 },
                  admin_subject
                )
 
@@ -151,7 +160,11 @@ defmodule Portal.AuthenticationTest do
       expires_at = DateTime.utc_now() |> DateTime.add(30, :day)
 
       assert {:ok, encoded_token} =
-               create_api_token(api_client, %{expires_at: expires_at, scopes: Portal.Scope.all()}, admin_subject)
+               create_api_token(
+                 api_client,
+                 %{expires_at: expires_at, scopes: Portal.Scope.all()},
+                 admin_subject
+               )
 
       context = build_context(type: :api_client)
 
@@ -378,6 +391,28 @@ defmodule Portal.AuthenticationTest do
       assert authenticate(encoded, context) == {:error, :invalid_token}
     end
 
+    test "returns error for client token when its auth provider is disabled" do
+      account = account_fixture()
+      actor = actor_fixture(account: account)
+      provider = google_provider_fixture(account: account)
+
+      encoded =
+        encode_token(
+          client_token_fixture(
+            account: account,
+            actor: actor,
+            auth_provider: provider.auth_provider
+          )
+        )
+
+      provider
+      |> Ecto.Changeset.change(is_disabled: true)
+      |> Portal.Repo.update!()
+
+      context = build_context(type: :client)
+      assert authenticate(encoded, context) == {:error, :invalid_token}
+    end
+
     test "returns error for client token when account is disabled" do
       account = account_fixture()
       actor = actor_fixture(account: account)
@@ -469,7 +504,7 @@ defmodule Portal.AuthenticationTest do
     test "subject contains auth_provider_id when present on token" do
       account = account_fixture()
       actor = actor_fixture(account: account)
-      auth_provider = auth_provider_fixture(account: account)
+      auth_provider = google_provider_fixture(account: account).auth_provider
 
       token = client_token_fixture(account: account, actor: actor, auth_provider: auth_provider)
       encoded = encode_token(token)
@@ -501,6 +536,7 @@ defmodule Portal.AuthenticationTest do
       assert token.secret_salt != nil
       assert token.secret_hash != nil
       assert token.secret_fragment != nil
+      assert token.enrollment_limit == 1
     end
 
     test "fails to create client token without actor_id" do
@@ -588,7 +624,11 @@ defmodule Portal.AuthenticationTest do
       expires_at = DateTime.utc_now() |> DateTime.add(30, :day)
 
       assert {:ok, encoded_token} =
-               create_api_token(api_client, %{expires_at: expires_at, scopes: Portal.Scope.all()}, admin_subject)
+               create_api_token(
+                 api_client,
+                 %{expires_at: expires_at, scopes: Portal.Scope.all()},
+                 admin_subject
+               )
 
       assert is_binary(encoded_token)
     end
@@ -770,8 +810,8 @@ defmodule Portal.AuthenticationTest do
       gateway = gateway_fixture()
       token = gateway_token_fixture(gateway: gateway)
       config = Portal.Config.fetch_env!(:portal, Portal.Tokens)
-      key_base = Keyword.fetch!(config, :key_base)
-      salt = Keyword.fetch!(config, :salt) <> "gateway"
+      [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+      salt = base_salt <> "gateway"
       malformed = "." <> Plug.Crypto.sign(key_base, salt, {token.account_id, token.id, nil})
 
       assert {:error, :invalid_token} = verify_gateway_token(malformed)
@@ -1286,15 +1326,6 @@ defmodule Portal.AuthenticationTest do
       assert used_token.id == token.id
     end
 
-    test "works with client token type" do
-      token = client_token_fixture()
-      encoded = encode_token(token)
-      context = build_context(type: :client)
-
-      assert {:ok, used_token} = use_token(encoded, context)
-      assert used_token.id == token.id
-    end
-
     test "works with api_client token type" do
       account = account_fixture()
       actor = actor_fixture(account: account, type: :api_client)
@@ -1376,7 +1407,7 @@ defmodule Portal.AuthenticationTest do
     test "encoded fragment can be verified with use_token when client prepends nonce" do
       account = account_fixture()
       actor = actor_fixture(account: account)
-      auth_provider = auth_provider_fixture(account: account)
+      auth_provider = google_provider_fixture(account: account).auth_provider
       nonce = "testnonce"
 
       attrs = %{
@@ -1554,6 +1585,130 @@ defmodule Portal.AuthenticationTest do
     end
   end
 
+  describe "signing key rotation" do
+    setup do
+      [old_key] = Application.fetch_env!(:portal, Portal.Tokens) |> Keyword.fetch!(:keys)
+
+      new_key =
+        {Base.encode64(:crypto.strong_rand_bytes(48)),
+         Base.encode64(:crypto.strong_rand_bytes(24))}
+
+      account = account_fixture()
+      actor = actor_fixture(account: account)
+      auth_provider = google_provider_fixture(account: account).auth_provider
+
+      {:ok, client_token} =
+        create_interactive_client_token(%{
+          account_id: account.id,
+          actor_id: actor.id,
+          auth_provider_id: auth_provider.id,
+          secret_nonce: "nonce",
+          expires_at: DateTime.add(DateTime.utc_now(), 1, :day)
+        })
+
+      gateway = gateway_fixture(account: account)
+
+      %{
+        old_key: old_key,
+        new_key: new_key,
+        client_token: client_token,
+        gateway_token: gateway_token_fixture(gateway: gateway),
+        relay_token: relay_token_fixture()
+      }
+    end
+
+    test "tokens signed with the previous key are still accepted", %{
+      old_key: old_key,
+      new_key: new_key,
+      client_token: client_token,
+      gateway_token: gateway_token,
+      relay_token: relay_token
+    } do
+      encoded_client = "nonce" <> encode_fragment!(client_token)
+      encoded_gateway = encode_fragment!(gateway_token)
+      encoded_relay = encode_fragment!(relay_token)
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key, old_key])
+
+      assert {:ok, %{id: id}} = use_token(encoded_client, build_context(type: :client))
+      assert id == client_token.id
+      assert {:ok, %{id: id}} = verify_gateway_token(encoded_gateway)
+      assert id == gateway_token.id
+      assert gateway_token?(encoded_gateway)
+      assert {:ok, %{id: id}} = verify_relay_token(encoded_relay)
+      assert id == relay_token.id
+    end
+
+    test "new tokens are signed with the first key", %{
+      old_key: old_key,
+      new_key: {new_key_base, new_salt} = new_key,
+      client_token: client_token,
+      gateway_token: gateway_token,
+      relay_token: relay_token
+    } do
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key, old_key])
+
+      encoded_client = "nonce" <> encode_fragment!(client_token)
+      encoded_gateway = encode_fragment!(gateway_token)
+      encoded_relay = encode_fragment!(relay_token)
+
+      [_nonce, signed] = String.split(encoded_gateway, ".", parts: 2)
+
+      assert {:ok, {_account_id, id, _fragment}} =
+               Plug.Crypto.verify(new_key_base, new_salt <> "device", signed, max_age: :infinity)
+
+      assert id == gateway_token.id
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key])
+
+      assert {:ok, _token} = use_token(encoded_client, build_context(type: :client))
+      assert {:ok, _token} = verify_gateway_token(encoded_gateway)
+      assert {:ok, _token} = verify_relay_token(encoded_relay)
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [old_key])
+
+      assert {:error, :invalid_token} = use_token(encoded_client, build_context(type: :client))
+      assert {:error, :invalid_token} = verify_gateway_token(encoded_gateway)
+      assert {:error, :invalid_token} = verify_relay_token(encoded_relay)
+    end
+
+    test "tokens signed with a removed key are rejected", %{
+      new_key: new_key,
+      client_token: client_token,
+      gateway_token: gateway_token,
+      relay_token: relay_token
+    } do
+      encoded_client = "nonce" <> encode_fragment!(client_token)
+      encoded_gateway = encode_fragment!(gateway_token)
+      encoded_relay = encode_fragment!(relay_token)
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key])
+
+      assert {:error, :invalid_token} = use_token(encoded_client, build_context(type: :client))
+      assert {:error, :invalid_token} = verify_gateway_token(encoded_gateway)
+      refute gateway_token?(encoded_gateway)
+      assert {:error, :invalid_token} = verify_relay_token(encoded_relay)
+    end
+
+    test "decode_fragment/2 accepts both keys", %{old_key: old_key, new_key: new_key} do
+      code = %Portal.OAuthAuthorizationCode{
+        account_id: Ecto.UUID.generate(),
+        id: Ecto.UUID.generate(),
+        secret_fragment: "fragment"
+      }
+
+      encoded_old = encode_fragment!(code)
+
+      Portal.Config.put_env_override(:portal, Portal.Tokens, keys: [new_key, old_key])
+      encoded_new = encode_fragment!(code)
+
+      assert encoded_new != encoded_old
+      assert {:ok, {"", _account_id, id, "fragment"}} = decode_fragment(encoded_old, "mcp_code")
+      assert id == code.id
+      assert {:ok, {"", _account_id, ^id, "fragment"}} = decode_fragment(encoded_new, "mcp_code")
+    end
+  end
+
   describe "legacy token compatibility" do
     test "gateway tokens work with legacy gateway_group salt" do
       # This tests backward compatibility for tokens created before
@@ -1565,8 +1720,8 @@ defmodule Portal.AuthenticationTest do
 
       # Manually create an encoded token using the legacy salt
       config = Application.fetch_env!(:portal, Portal.Tokens)
-      key_base = Keyword.fetch!(config, :key_base)
-      legacy_salt = Keyword.fetch!(config, :salt) <> "gateway_group"
+      [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+      legacy_salt = base_salt <> "gateway_group"
       body = {token.account_id, token.id, token.secret_fragment}
       legacy_encoded = "." <> Plug.Crypto.sign(key_base, legacy_salt, body)
 
@@ -1581,30 +1736,12 @@ defmodule Portal.AuthenticationTest do
 
       # Manually create an encoded token using the legacy salt
       config = Application.fetch_env!(:portal, Portal.Tokens)
-      key_base = Keyword.fetch!(config, :key_base)
-      legacy_salt = Keyword.fetch!(config, :salt) <> "relay_group"
+      [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+      legacy_salt = base_salt <> "relay_group"
       body = {nil, token.id, token.secret_fragment}
       legacy_encoded = "." <> Plug.Crypto.sign(key_base, legacy_salt, body)
 
       assert {:ok, verified_token} = verify_relay_token(legacy_encoded)
-      assert verified_token.id == token.id
-    end
-
-    test "new gateway tokens still work with current salt" do
-      account = account_fixture()
-      site = site_fixture(account: account)
-      token = gateway_token_fixture(account: account, site: site)
-      encoded = encode_gateway_token(token)
-
-      assert {:ok, verified_token} = verify_gateway_token(encoded)
-      assert verified_token.id == token.id
-    end
-
-    test "new relay tokens still work with current salt" do
-      token = relay_token_fixture()
-      encoded = encode_relay_token(token)
-
-      assert {:ok, verified_token} = verify_relay_token(encoded)
       assert verified_token.id == token.id
     end
   end
@@ -1615,7 +1752,12 @@ defmodule Portal.AuthenticationTest do
       site = site_fixture(account: account)
       gateway = gateway_fixture(account: account, site: site)
 
-      %{account: account, site: site, gateway: gateway, subject: admin_subject_fixture(account: account)}
+      %{
+        account: account,
+        site: site,
+        gateway: gateway,
+        subject: admin_subject_fixture(account: account)
+      }
     end
 
     test "a site token is written only to device_tokens, owned by the legacy Gateway actor", %{
@@ -1641,12 +1783,17 @@ defmodule Portal.AuthenticationTest do
       {:ok, _} = create_gateway_token(gateway, subject)
 
       assert [_] =
-               from(dt in Portal.DeviceToken, where: dt.account_id == ^account.id, select: dt.actor_id)
+               from(dt in Portal.DeviceToken,
+                 where: dt.account_id == ^account.id,
+                 select: dt.actor_id
+               )
                |> Repo.all()
                |> Enum.uniq()
 
       assert Repo.aggregate(
-               from(a in Portal.Actor, where: a.account_id == ^account.id and a.type == :legacy_gateway),
+               from(a in Portal.Actor,
+                 where: a.account_id == ^account.id and a.type == :legacy_gateway
+               ),
                :count
              ) == 1
     end
@@ -1664,7 +1811,13 @@ defmodule Portal.AuthenticationTest do
 
     test "tokens stay out of other accounts", %{site: site, subject: subject} do
       other_account = account_fixture()
-      {:ok, _} = create_gateway_token(site_fixture(account: other_account), admin_subject_fixture(account: other_account))
+
+      {:ok, _} =
+        create_gateway_token(
+          site_fixture(account: other_account),
+          admin_subject_fixture(account: other_account)
+        )
+
       {:ok, _} = create_gateway_token(site, subject)
 
       for account_id <- [site.account_id, other_account.id] do
@@ -1727,7 +1880,7 @@ defmodule Portal.AuthenticationTest do
     setup do
       account = account_fixture()
       actor = actor_fixture(account: account)
-      auth_provider = auth_provider_fixture(account: account)
+      auth_provider = google_provider_fixture(account: account).auth_provider
 
       {:ok, token} =
         create_interactive_client_token(%{
@@ -1749,14 +1902,16 @@ defmodule Portal.AuthenticationTest do
     test "a new token is signed with the device salt", %{token: token} do
       [_empty, signed] = String.split(encode_fragment!(token), ".", parts: 2)
       config = Application.fetch_env!(:portal, Portal.Tokens)
-      key_base = Keyword.fetch!(config, :key_base)
-      salt = Keyword.fetch!(config, :salt) <> "device"
+      [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+      salt = base_salt <> "device"
 
       assert {:ok, {_account_id, id, _fragment}} =
                Plug.Crypto.verify(key_base, salt, signed, max_age: :infinity)
 
       assert id == token.id
-      assert {:ok, _} = use_token("nonce" <> encode_fragment!(token), build_context(type: :client))
+
+      assert {:ok, _} =
+               use_token("nonce" <> encode_fragment!(token), build_context(type: :client))
     end
 
     test "a non-interactive token is written only to device_tokens", %{account: account} do
@@ -1780,7 +1935,10 @@ defmodule Portal.AuthenticationTest do
       refute Repo.get_by(Portal.DeviceToken, account_id: token.account_id, id: token.id)
     end
 
-    test "deleting the auth provider deletes the token", %{auth_provider: auth_provider, token: token} do
+    test "deleting the auth provider deletes the token", %{
+      auth_provider: auth_provider,
+      token: token
+    } do
       Repo.delete_all(from(ap in Portal.AuthProvider, where: ap.id == ^auth_provider.id))
 
       refute Repo.get_by(Portal.DeviceToken, account_id: token.account_id, id: token.id)
@@ -1802,7 +1960,9 @@ defmodule Portal.AuthenticationTest do
 
     test "client tokens signed with the device salt are accepted" do
       token = client_token_fixture(secret_nonce: "nonce")
-      encoded = sign_with_salt("device", "nonce", {token.account_id, token.id, token.secret_fragment})
+
+      encoded =
+        sign_with_salt("device", "nonce", {token.account_id, token.id, token.secret_fragment})
 
       assert {:ok, used} = use_token(encoded, build_context(type: :client))
       assert used.id == token.id
@@ -1823,7 +1983,11 @@ defmodule Portal.AuthenticationTest do
       assert verified.id == token.id
     end
 
-    test "deleting a token deletes its policy authorizations", %{account: account, actor: actor, token: token} do
+    test "deleting a token deletes its policy authorizations", %{
+      account: account,
+      actor: actor,
+      token: token
+    } do
       authorization =
         Portal.PolicyAuthorizationFixtures.policy_authorization_fixture(
           account: account,
@@ -1844,7 +2008,8 @@ defmodule Portal.AuthenticationTest do
     end
 
     test "the Gateway socket refuses a client token", %{token: token} do
-      encoded = sign_with_salt("device", "nonce", {token.account_id, token.id, token.secret_fragment})
+      encoded =
+        sign_with_salt("device", "nonce", {token.account_id, token.id, token.secret_fragment})
 
       assert {:error, :invalid_token} = verify_gateway_token(encoded)
     end
@@ -1869,7 +2034,9 @@ defmodule Portal.AuthenticationTest do
       assert Repo.get_by(Portal.DeviceToken, account_id: token.account_id, id: token.id)
     end
 
-    test "the client socket refuses a token owned by the legacy Gateway actor", %{account: account} do
+    test "the client socket refuses a token owned by the legacy Gateway actor", %{
+      account: account
+    } do
       legacy_actor_id = gateway_token_fixture(account: account).actor_id
       token = client_token_fixture(account: account, secret_nonce: "nonce")
 
@@ -1877,7 +2044,8 @@ defmodule Portal.AuthenticationTest do
         set: [actor_id: legacy_actor_id]
       )
 
-      encoded = sign_with_salt("device", "nonce", {token.account_id, token.id, token.secret_fragment})
+      encoded =
+        sign_with_salt("device", "nonce", {token.account_id, token.id, token.secret_fragment})
 
       assert {:error, :invalid_token} = use_token(encoded, build_context(type: :client))
     end
@@ -1925,10 +2093,84 @@ defmodule Portal.AuthenticationTest do
     end
   end
 
+  describe "create_gui_client_token/1" do
+    setup do
+      account = account_fixture()
+      actor = actor_fixture(account: account)
+      auth_provider = google_provider_fixture(account: account).auth_provider
+
+      attrs = %{
+        account_id: account.id,
+        actor_id: actor.id,
+        auth_provider_id: auth_provider.id,
+        expires_at: DateTime.add(DateTime.utc_now(), 1, :day)
+      }
+
+      secret = "client-secret"
+      nonce_hash = Portal.Crypto.hash(:sha256, secret)
+
+      %{attrs: attrs, secret: secret, nonce_hash: nonce_hash}
+    end
+
+    test "a token from a nonce hash is used with the nonce", %{
+      attrs: attrs,
+      secret: secret,
+      nonce_hash: nonce_hash
+    } do
+      {:ok, token} = create_gui_client_token(Map.put(attrs, :nonce_hash, nonce_hash))
+      fragment = encode_fragment!(token)
+
+      assert {:ok, used} = use_token(secret <> fragment, build_context(type: :client))
+      assert used.id == token.id
+    end
+
+    test "a token from a nonce hash is not used with the hash or no nonce", %{
+      attrs: attrs,
+      nonce_hash: nonce_hash
+    } do
+      {:ok, token} = create_gui_client_token(Map.put(attrs, :nonce_hash, nonce_hash))
+      fragment = encode_fragment!(token)
+      context = build_context(type: :client)
+
+      assert {:error, :invalid_token} = use_token(nonce_hash <> fragment, context)
+      assert {:error, :invalid_token} = use_token(fragment, context)
+    end
+
+    test "a token from a plain nonce is used with the nonce", %{attrs: attrs} do
+      {:ok, token} = create_gui_client_token(Map.put(attrs, :secret_nonce, "nonce"))
+
+      assert {:ok, _} =
+               use_token("nonce" <> encode_fragment!(token), build_context(type: :client))
+
+      assert {:error, :invalid_token} =
+               use_token(encode_fragment!(token), build_context(type: :client))
+    end
+
+    test "requires a nonce or a nonce hash", %{attrs: attrs} do
+      assert {:error, changeset} = create_gui_client_token(attrs)
+      assert "can't be blank" in errors_on(changeset).nonce_hash
+
+      assert {:error, changeset} = create_gui_client_token(Map.put(attrs, :secret_nonce, ""))
+      assert "can't be blank" in errors_on(changeset).nonce_hash
+    end
+
+    test "rejects a nonce together with a nonce hash", %{attrs: attrs, nonce_hash: nonce_hash} do
+      attrs = Map.merge(attrs, %{secret_nonce: "nonce", nonce_hash: nonce_hash})
+
+      assert {:error, changeset} = create_gui_client_token(attrs)
+      assert "cannot be sent with a nonce" in errors_on(changeset).nonce_hash
+    end
+
+    test "rejects a nonce hash that is not a hex SHA-256 digest", %{attrs: attrs} do
+      assert {:error, changeset} = create_gui_client_token(Map.put(attrs, :nonce_hash, "short"))
+      assert "must be a hex SHA-256 digest" in errors_on(changeset).nonce_hash
+    end
+  end
+
   defp sign_with_salt(type, nonce, body) do
     config = Application.fetch_env!(:portal, Portal.Tokens)
-    key_base = Keyword.fetch!(config, :key_base)
-    salt = Keyword.fetch!(config, :salt) <> type
+    [{key_base, base_salt} | _verification_only] = Keyword.fetch!(config, :keys)
+    salt = base_salt <> type
 
     nonce <> "." <> Plug.Crypto.sign(key_base, salt, body)
   end

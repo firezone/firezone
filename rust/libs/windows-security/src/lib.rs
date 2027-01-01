@@ -17,7 +17,7 @@ use anyhow::{Context as _, Result, ensure};
 use std::{ffi::OsStr, os::windows::ffi::OsStrExt, path::Path, ptr};
 use windows::{
     Win32::{
-        Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree},
+        Foundation::{ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree},
         Security::{
             ACL,
             Authorization::{
@@ -25,11 +25,14 @@ use windows::{
                 ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
                 SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
             },
-            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
-            PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+            DACL_SECURITY_INFORMATION, EqualSid, GetSecurityDescriptorDacl, GetTokenInformation,
+            IsWellKnownSid, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+            PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
+            WinBuiltinAdministratorsSid, WinLocalSystemSid,
         },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
     },
-    core::{BOOL, PCWSTR, PWSTR},
+    core::{BOOL, Owned, PCWSTR, PWSTR},
 };
 
 /// Owned wrapper around a `PSECURITY_DESCRIPTOR` allocated by
@@ -203,6 +206,108 @@ pub fn dacl_sddl_for_path(path: &Path) -> Result<String> {
     sddl
 }
 
+/// The owner of a file or directory.
+///
+/// A DACL does not protect an object from its owner, who can always change
+/// the DACL again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Owner {
+    /// The `LocalSystem` account.
+    LocalSystem,
+    /// The `BUILTIN\Administrators` group.
+    BuiltinAdministrators,
+    /// The user this process runs as.
+    CurrentUser,
+    /// Any other account or group, as a SID string like `S-1-5-32-545`.
+    Other(String),
+}
+
+/// Returns the owner of the named file or directory, following links.
+pub fn owner_of(path: &Path) -> Result<Owner> {
+    let path_wide = wide(path.as_os_str());
+    let mut sid = PSID::default();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+
+    // SAFETY: `path_wide` is null-terminated and the other arguments are
+    // out-pointers to stack locals. On success, Windows allocates
+    // `descriptor` (released with `LocalFree` below) and points `sid` into it.
+    let err = unsafe {
+        GetNamedSecurityInfoW(
+            PCWSTR(path_wide.as_ptr()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut sid),
+            None,
+            None,
+            None,
+            &mut descriptor,
+        )
+    };
+    if err != ERROR_SUCCESS {
+        return Err(std::io::Error::from_raw_os_error(err.0 as i32))
+            .with_context(|| format!("Failed to get the owner of `{}`", path.display()));
+    }
+
+    let owner = owner_from_sid(sid)
+        .with_context(|| format!("Failed to read the owner of `{}`", path.display()));
+
+    // SAFETY: `descriptor` was allocated by `GetNamedSecurityInfoW` and no
+    // pointer derived from it is used after this.
+    unsafe {
+        LocalFree(Some(HLOCAL(descriptor.0)));
+    }
+
+    owner
+}
+
+fn owner_from_sid(sid: PSID) -> Result<Owner> {
+    ensure!(!sid.0.is_null(), "No owner is set");
+
+    // SAFETY: `sid` is a valid SID and Windows does not retain it.
+    if unsafe { IsWellKnownSid(sid, WinLocalSystemSid) }.as_bool() {
+        return Ok(Owner::LocalSystem);
+    }
+    // SAFETY: As above.
+    if unsafe { IsWellKnownSid(sid, WinBuiltinAdministratorsSid) }.as_bool() {
+        return Ok(Owner::BuiltinAdministrators);
+    }
+
+    let mut token = HANDLE::default();
+    // SAFETY: `GetCurrentProcess` returns a pseudo handle and `&mut token` is
+    // a valid out-pointer.
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+        .context("OpenProcessToken failed")?;
+    // SAFETY: `OpenProcessToken` succeeded, so we own `token`.
+    let token = unsafe { Owned::new(token) };
+
+    // Room for a `TOKEN_USER` and the largest SID (68 bytes), as `u64`s to
+    // keep it aligned.
+    let mut buffer = [0u64; 16];
+    let mut len = 0u32;
+    // SAFETY: `buffer` has room for the `size_of_val(&buffer)` bytes we pass.
+    unsafe {
+        GetTokenInformation(
+            *token,
+            TokenUser,
+            Some(buffer.as_mut_ptr().cast()),
+            size_of_val(&buffer) as u32,
+            &mut len,
+        )
+    }
+    .context("GetTokenInformation failed")?;
+
+    // SAFETY: On success, `buffer` starts with a `TOKEN_USER` whose SID points
+    // into `buffer`, which lives until the end of this function.
+    let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+
+    // SAFETY: Both SIDs are valid for this call.
+    if unsafe { EqualSid(sid, user.User.Sid) }.is_ok() {
+        return Ok(Owner::CurrentUser);
+    }
+
+    Ok(Owner::Other(sid_to_string(sid)?))
+}
+
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(Some(0)).collect()
 }
@@ -304,6 +409,51 @@ mod tests {
             .unwrap();
 
         assert!(dacl_sddl_for_path(&path).unwrap().ends_with("(A;;FA;;;WD)"));
+    }
+
+    #[test]
+    fn own_dir_is_owned_by_this_process() {
+        let dir = tempdir().unwrap();
+
+        // An elevated process creates objects owned by Administrators.
+        assert!(matches!(
+            owner_of(dir.path()).unwrap(),
+            Owner::CurrentUser | Owner::BuiltinAdministrators
+        ));
+    }
+
+    #[test]
+    fn missing_path_has_no_owner() {
+        let dir = tempdir().unwrap();
+
+        assert!(owner_of(&dir.path().join("does-not-exist")).is_err());
+    }
+
+    #[test]
+    fn program_data_is_owned_by_local_system() {
+        let program_data = std::env::var_os("ProgramData").unwrap();
+
+        assert_eq!(
+            owner_of(Path::new(&program_data)).unwrap(),
+            Owner::LocalSystem
+        );
+    }
+
+    #[test]
+    #[ignore = "Needs admin"]
+    fn other_owner_is_returned_as_sid() {
+        let dir = tempdir().unwrap();
+        let status = std::process::Command::new("icacls")
+            .arg(dir.path())
+            .args(["/setowner", "*S-1-5-32-545"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert_eq!(
+            owner_of(dir.path()).unwrap(),
+            Owner::Other("S-1-5-32-545".to_owned())
+        );
     }
 
     #[test]

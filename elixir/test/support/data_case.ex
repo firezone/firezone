@@ -18,6 +18,8 @@ defmodule Portal.DataCase do
 
   using do
     quote do
+      @compile Portal.CaseTemplate.compile_options()
+
       import Ecto
       import Ecto.Changeset
       import Swoosh.TestAssertions
@@ -44,5 +46,4 @@ defmodule Portal.DataCase do
       end)
     end)
   end
-
 end

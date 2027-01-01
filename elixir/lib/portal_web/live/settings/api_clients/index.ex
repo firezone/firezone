@@ -51,24 +51,43 @@ defmodule PortalWeb.Settings.ApiClients.Index do
     end
 
     @spec update_actor_and_token_scopes(Ecto.Changeset.t(), [String.t()], any()) ::
-            {:ok, Portal.Actor.t()} | {:error, Ecto.Changeset.t()}
+            {:ok, Portal.Actor.t()} | {:error, Ecto.Changeset.t() | :reauthentication_required}
     def update_actor_and_token_scopes(actor_changeset, scopes, subject) do
       Safe.transact(fn ->
         with {:ok, actor} <- Safe.scoped(actor_changeset, subject) |> Safe.update(),
-             {_count, nil} <-
-               from(t in Portal.APIToken,
-                 where: t.actor_id == ^actor.id,
-                 where: t.account_id == ^actor.account_id
-               )
-               |> Safe.scoped(subject)
-               |> Safe.update_all(set: [scopes: scopes]) do
+             :ok <- maybe_update_token_scopes(actor, scopes, subject) do
           {:ok, actor}
         end
       end)
     end
 
+    # Writes the scopes only when they change, so renaming an API client
+    # does not count as a change to its tokens.
+    defp maybe_update_token_scopes(actor, scopes, subject) do
+      tokens =
+        from(t in Portal.APIToken,
+          where: t.actor_id == ^actor.id,
+          where: t.account_id == ^actor.account_id
+        )
+
+      current = tokens |> select([t], t.scopes) |> Safe.scoped(subject) |> Safe.all()
+
+      if Enum.all?(current, &same_scopes?(&1, scopes)) do
+        :ok
+      else
+        case tokens |> Safe.scoped(subject) |> Safe.update_all(set: [scopes: scopes]) do
+          {_count, nil} -> :ok
+          {:error, reason} -> {:error, reason}
+        end
+      end
+    end
+
+    @spec same_scopes?([String.t()], [String.t()]) :: boolean()
+    def same_scopes?(left, right), do: MapSet.new(left) == MapSet.new(right)
+
     @spec create_api_token_with_actor(Ecto.Changeset.t(), map(), any()) ::
-            {:ok, {Portal.Actor.t(), String.t()}} | {:error, Ecto.Changeset.t()}
+            {:ok, {Portal.Actor.t(), String.t()}}
+            | {:error, Ecto.Changeset.t() | :reauthentication_required}
     def create_api_token_with_actor(actor_changeset, token_attrs, subject) do
       Safe.transact(fn ->
         with {:ok, actor} <- Safe.scoped(actor_changeset, subject) |> Safe.insert(),
@@ -116,10 +135,19 @@ defmodule PortalWeb.Settings.ApiClients.Index do
       |> assign(selected_actor: nil)
       |> assign(form: nil, encoded_token: nil)
       |> assign(pending_confirm: nil, open_actor_actions_id: nil)
+      |> Reauthentication.require_recent_sign_in(live_actions: [:new], events: &changes_token?/3)
       |> PortalWeb.Live.Helpers.drop_stale_events(&stale_event?/2)
 
     {:ok, socket}
   end
+
+  # Adding a token, or changing a token's scopes, needs a recent sign-in.
+  defp changes_token?("create_token", _params, _socket), do: true
+
+  defp changes_token?("update_actor", params, %{assigns: %{selected_token: %{scopes: current}}}),
+    do: not Database.same_scopes?(current, scopes_from(params))
+
+  defp changes_token?(_event, _params, _socket), do: false
 
   def handle_params(_params, _uri, %{assigns: %{live_action: :new}} = socket) do
     account = socket.assigns.account
@@ -266,11 +294,11 @@ defmodule PortalWeb.Settings.ApiClients.Index do
         </div>
       </div>
 
-    <!-- Creation Panel (:new) -->
+      <!-- Creation Panel (:new) -->
       <div
         id="api-client-new-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",
@@ -296,13 +324,17 @@ defmodule PortalWeb.Settings.ApiClients.Index do
             <!-- Panel body -->
             <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
               <%= if is_nil(@encoded_token) do %>
-                <ApiClientComponents.api_token_creation_form form={@form} scopes={@scopes} error={@scopes_error} />
+                <ApiClientComponents.api_token_creation_form
+                  form={@form}
+                  scopes={@scopes}
+                  error={@scopes_error}
+                />
               <% else %>
                 <ApiClientComponents.api_token_reveal encoded_token={@encoded_token} />
               <% end %>
             </div>
 
-    <!-- Panel footer -->
+            <!-- Panel footer -->
             <Form.panel_footer>
               <%= if is_nil(@encoded_token) do %>
                 <Form.panel_footer_button type="button" phx-click="close_panel">
@@ -321,11 +353,11 @@ defmodule PortalWeb.Settings.ApiClients.Index do
         </div>
       </div>
 
-    <!-- Edit Panel (:edit) -->
+      <!-- Edit Panel (:edit) -->
       <div
         id="api-client-edit-panel"
         class={[
-          "fixed top-14 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
+          "fixed top-0 right-0 bottom-0 z-20 flex flex-col w-full lg:w-3/4 xl:w-1/2",
           "bg-elevated border-l border-border-strong",
           "shadow-[-4px_0px_20px_rgba(0,0,0,0.07)]",
           "transition-transform duration-200 ease-in-out",
@@ -358,7 +390,7 @@ defmodule PortalWeb.Settings.ApiClients.Index do
               <ApiClientComponents.api_token_scopes scopes={@scopes} error={@scopes_error} />
             </div>
 
-    <!-- Panel footer -->
+            <!-- Panel footer -->
             <Form.panel_footer>
               <Form.panel_footer_button type="button" phx-click="close_panel">
                 Cancel
@@ -411,7 +443,7 @@ defmodule PortalWeb.Settings.ApiClients.Index do
                 phx-click="cancel_confirm"
                 size="xs"
               >
-              Cancel
+                Cancel
               </Form.button>
               <Form.button
                 phx-click="delete"
@@ -465,13 +497,13 @@ defmodule PortalWeb.Settings.ApiClients.Index do
           </td>
           <td class="px-6 py-3 w-28">
             <%= if !@actor.is_disabled do %>
-            <Core.badge type="success" class="text-[10px]">
+              <Core.badge type="success" class="text-[10px]">
                 Active
-            </Core.badge>
+              </Core.badge>
             <% else %>
-            <Core.badge class="text-[10px]">
+              <Core.badge class="text-[10px]">
                 Disabled
-            </Core.badge>
+              </Core.badge>
             <% end %>
           </td>
           <td class="px-6 py-3 w-36">
@@ -649,6 +681,9 @@ defmodule PortalWeb.Settings.ApiClients.Index do
       [] ->
         {:noreply, assign(socket, scopes: scopes, scopes_error: scopes_error(scopes))}
 
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
+
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, form: to_form(changeset, as: "actor"), scopes: scopes)}
     end
@@ -709,7 +744,8 @@ defmodule PortalWeb.Settings.ApiClients.Index do
   end
 
   def handle_event("request_confirm", %{"id" => id, "action" => action}, socket) do
-    {:noreply, assign(socket, pending_confirm: %{id: id, action: action}, open_actor_actions_id: nil)}
+    {:noreply,
+     assign(socket, pending_confirm: %{id: id, action: action}, open_actor_actions_id: nil)}
   end
 
   def handle_event("cancel_confirm", _params, socket) do
@@ -784,6 +820,9 @@ defmodule PortalWeb.Settings.ApiClients.Index do
           |> assign(encoded_token: encoded_token, actors_with_tokens: actors_with_tokens)
 
         {:noreply, socket}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, Reauthentication.redirect_to_sign_in(socket)}
 
       {:error, changeset} ->
         {:noreply, assign(socket, form: to_form(changeset, as: "api_token"))}

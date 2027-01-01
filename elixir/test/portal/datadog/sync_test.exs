@@ -32,6 +32,7 @@ defmodule Portal.Datadog.SyncTest do
           enabled_streams: [:session],
           tags: "env:prod,team:secops"
         )
+
       assert :ok = perform_job(Datadog.Sync, %{account_id: sink.account_id, log_sink_id: sink.id})
 
       log = session_log_fixture(account: account)
@@ -105,7 +106,8 @@ defmodule Portal.Datadog.SyncTest do
       session_log_fixture(account: account)
       other_account = account_fixture(features: %{log_sinks: true})
 
-      assert :ok = perform_job(Datadog.Sync, %{account_id: other_account.id, log_sink_id: sink.id})
+      assert :ok =
+               perform_job(Datadog.Sync, %{account_id: other_account.id, log_sink_id: sink.id})
 
       refute_receive {:intake, _conn, _events}
       assert Repo.all(LogSinkCursor) == []
@@ -121,7 +123,11 @@ defmodule Portal.Datadog.SyncTest do
 
       assert {:ok, :scheduled} = perform_job(Datadog.Scheduler, %{})
 
-      assert_enqueued(worker: Datadog.Sync, args: %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_enqueued(
+        worker: Datadog.Sync,
+        args: %{account_id: sink.account_id, log_sink_id: sink.id}
+      )
+
       refute_enqueued(worker: Datadog.Sync, args: %{log_sink_id: disabled_sink.id})
       refute_enqueued(worker: Datadog.Sync, args: %{log_sink_id: feature_off_sink.id})
     end

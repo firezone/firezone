@@ -92,6 +92,33 @@ defmodule Portal.Mailer.InternalEmail do
     """)
   end
 
+  def swag_request_email(
+        %Portal.Account{} = account,
+        %Portal.Authentication.Subject{} = subject,
+        request
+      ) do
+    default_email()
+    |> to("support@firezone.dev")
+    |> reply_to({subject.actor.name, subject.actor.email})
+    |> subject("Swag request: #{account.name}")
+    |> with_account_id(account.id)
+    |> text_body("""
+    Swag request
+
+    Account: #{account.name} (#{account.id})
+    Slug: #{account.slug}
+    Plan: #{Portal.Billing.plan_type(account)}
+    Requested by: #{subject.actor.name} <#{subject.actor.email}>
+
+    Ship to:
+    #{request.name}
+    #{request.address}
+    #{request.city}, #{request.state} #{request.zip}
+
+    T-shirt size: #{request.shirt_size}
+    """)
+  end
+
   def sign_up_approval_request_email(%{registration: registration} = review, approver, url) do
     default_email()
     |> to(approver)
@@ -110,7 +137,13 @@ defmodule Portal.Mailer.InternalEmail do
     """)
   end
 
-  def sign_up_approved_email(%{registration: registration} = review, approvers, approved_by, account, domains) do
+  def sign_up_approved_email(
+        %{registration: registration} = review,
+        approvers,
+        approved_by,
+        account,
+        domains
+      ) do
     trusted = if domains == [], do: "none", else: Enum.join(domains, ", ")
 
     default_email()
@@ -195,6 +228,7 @@ defmodule Portal.Mailer.InternalEmail do
       value -> value
     end
   end
+
   defp recipient do
     Portal.Config.fetch_env!(:portal, __MODULE__) |> Keyword.fetch!(:recipient)
   end
@@ -204,7 +238,9 @@ defmodule Portal.Mailer.InternalEmail do
       if mail_servers == [] do
         " none found"
       else
-        Enum.map_join(mail_servers, fn {host, verdict} -> "\n  #{host} (#{verdict_label(verdict)})" end)
+        Enum.map_join(mail_servers, fn {host, verdict} ->
+          "\n  #{host} (#{verdict_label(verdict)})"
+        end)
       end
 
     """

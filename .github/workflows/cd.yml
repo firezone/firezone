@@ -197,7 +197,7 @@ jobs:
       ]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@v3.5.0
         id: app-token
         with:
           client-id: ${{ vars.BOT_CLIENT_ID }}
@@ -246,8 +246,10 @@ jobs:
     uses: ./.github/workflows/_elixir.yml
     secrets: inherit
     permissions:
+      contents: read
       checks: write # dorny/test-reporter
       pull-requests: write # breaking OpenAPI changes comment
+      security-events: write # trivy SARIF upload from setup-mise
 
   swift:
     uses: ./.github/workflows/_swift.yml
@@ -275,7 +277,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Finalize coverage upload
-        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        uses: coverallsapp/github-action@v2.3.8
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           parallel-finished: true

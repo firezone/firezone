@@ -10,6 +10,7 @@ defmodule PortalAPI.Schemas.OktaDirectory do
              internal: [
                :error_email_count,
                :is_verified,
+               :key_id,
                :webhook_received_at,
                :webhook_verified_at
              ]}

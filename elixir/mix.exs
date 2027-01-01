@@ -21,6 +21,7 @@ defmodule Portal.MixProject do
       test_paths: ["test"] ++ ops_paths("test"),
       start_permanent: Mix.env() == :prod,
       test_coverage: [tool: ExCoveralls],
+      test_elixirc_options: [module_definition: :interpreted],
       test_ignore_filters: [~r"^test/fixtures/", ~r"^ops/test/support/"],
       listeners: listeners(),
       docs: [
@@ -115,7 +116,7 @@ defmodule Portal.MixProject do
       # Auth
       {:plug_crypto, "~> 2.0"},
       {:jose, "~> 1.11"},
-      {:argon2_elixir, "~> 4.0"},
+      {:argon2_elixir, "~> 5.0"},
 
       # Background jobs
       {:oban, "~> 2.22"},
@@ -128,7 +129,7 @@ defmodule Portal.MixProject do
 
       # Email
       {:gen_smtp, "~> 1.0"},
-      {:swoosh, "~> 1.30.0"},
+      {:swoosh, "~> 1.32.0"},
       {:phoenix_swoosh, "~> 1.0"},
 
       # IP Geolocation
@@ -138,7 +139,7 @@ defmodule Portal.MixProject do
       # API / OpenAPI
       {:open_api_spex, "~> 3.22.0"},
       {:ymlr, "~> 5.0"},
-      {:hammer, "~> 7.5.0"},
+      {:hammer, "~> 7.6.0"},
 
       # AWS request signing
       {:aws_signature, "~> 0.4"},

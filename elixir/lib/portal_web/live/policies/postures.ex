@@ -15,11 +15,14 @@ defmodule PortalWeb.Policies.Postures do
   alias Portal.Policies.Postures
   alias Portal.Policies.Postures.Fields
 
+  @device_trust_values %{"off" => :off, "any" => :any, "selected" => :selected}
+
   @type t :: %{
           availability: :enabled | :locked,
           connected: [atom()],
-          trust_anchors?: boolean(),
-          require_attestation?: boolean(),
+          trust_anchors: [%{id: Ecto.UUID.t(), name: String.t()}],
+          device_trust: :off | :any | :selected,
+          trust_anchor_ids: [Ecto.UUID.t()],
           tab: :simple | :json,
           wire: map() | nil,
           saved: map() | nil,
@@ -32,13 +35,24 @@ defmodule PortalWeb.Policies.Postures do
     if Portal.Account.device_posture_enabled?(account), do: :enabled, else: :locked
   end
 
-  @spec for_account(Portal.Account.t(), Postures.t() | nil, boolean()) :: t()
-  def for_account(account, postures \\ nil, require_attestation? \\ false) do
-    new(availability(account), postures,
+  @spec for_account(Portal.Account.t(), Portal.Policy.t() | nil) :: t()
+  def for_account(account, policy \\ nil) do
+    opts = [
       connected: Database.list_connected_provider_types(account.id),
-      trust_anchors?: Database.trust_anchors?(account.id),
-      require_attestation?: require_attestation?
-    )
+      trust_anchors: Database.list_trust_anchors(account.id)
+    ]
+
+    case policy do
+      %Portal.Policy{} ->
+        new(
+          availability(account),
+          policy.postures,
+          [device_trust: policy.device_trust, trust_anchor_ids: policy.trust_anchor_ids] ++ opts
+        )
+
+      nil ->
+        new(availability(account), nil, opts)
+    end
   end
 
   @spec new(:enabled | :locked, Postures.t() | nil, keyword()) :: t()
@@ -48,8 +62,9 @@ defmodule PortalWeb.Policies.Postures do
     state = %{
       availability: availability,
       connected: Keyword.get(opts, :connected, []),
-      trust_anchors?: Keyword.get(opts, :trust_anchors?, true),
-      require_attestation?: Keyword.get(opts, :require_attestation?, false),
+      trust_anchors: Keyword.get(opts, :trust_anchors, []),
+      device_trust: Keyword.get(opts, :device_trust, :off),
+      trust_anchor_ids: Keyword.get(opts, :trust_anchor_ids, []),
       tab: :simple,
       wire: wire,
       saved: wire,
@@ -59,6 +74,15 @@ defmodule PortalWeb.Policies.Postures do
 
     # Rules the checks cannot show can only be worked on as JSON.
     if checks(state) == :custom, do: %{state | tab: :json}, else: state
+  end
+
+  @doc "Sets the policy's device trust from the editor, which owns it."
+  @spec put_device_trust(map(), t()) :: map()
+  def put_device_trust(attrs, state) do
+    Map.merge(attrs, %{
+      "device_trust" => Atom.to_string(state.device_trust),
+      "trust_anchor_ids" => state.trust_anchor_ids
+    })
   end
 
   @doc "Drops the postures attribute when the account cannot use them."
@@ -83,17 +107,22 @@ defmodule PortalWeb.Policies.Postures do
 
   @doc "Whether what would be saved differs from what the policy holds."
   @spec dirty?(t()) :: boolean()
-  def dirty?(%{tab: :json} = state), do: not is_nil(state.json_error) or decode(state.json_text) != {:ok, state.saved}
+  def dirty?(%{tab: :json} = state),
+    do: not is_nil(state.json_error) or decode(state.json_text) != {:ok, state.saved}
+
   def dirty?(state), do: state.wire != state.saved
 
   @spec handle_event(String.t(), map(), t()) :: t()
   def handle_event("postures_tab", %{"tab" => "json"}, state) do
-    if state.json_error, do: %{state | tab: :json}, else: %{state | tab: :json, json_text: pretty(state.wire)}
+    if state.json_error,
+      do: %{state | tab: :json},
+      else: %{state | tab: :json, json_text: pretty(state.wire)}
   end
 
   def handle_event("postures_tab", %{"tab" => "simple"}, state), do: %{state | tab: :simple}
 
-  def handle_event("postures_json_change", %{"_postures_json" => text}, state) when is_binary(text) do
+  def handle_event("postures_json_change", %{"_postures_json" => text}, state)
+      when is_binary(text) do
     validate(%{state | json_text: text})
   end
 
@@ -119,12 +148,23 @@ defmodule PortalWeb.Policies.Postures do
     end
   end
 
-  # Without a trust anchor it can only be turned off.
-  def handle_event("postures_require_attestation", _params, state) do
-    if state.require_attestation? or state.trust_anchors? do
-      %{state | require_attestation?: not state.require_attestation?}
-    else
-      state
+  def handle_event("postures_device_trust", %{"policy" => %{"device_trust" => value}}, state) do
+    case Map.fetch(@device_trust_values, value) do
+      {:ok, device_trust} -> %{state | device_trust: device_trust}
+      :error -> state
+    end
+  end
+
+  def handle_event("postures_toggle_trust_anchor", %{"id" => id}, state) do
+    cond do
+      id in state.trust_anchor_ids ->
+        %{state | trust_anchor_ids: List.delete(state.trust_anchor_ids, id)}
+
+      Enum.any?(state.trust_anchors, &(&1.id == id)) ->
+        %{state | trust_anchor_ids: state.trust_anchor_ids ++ [id]}
+
+      true ->
+        state
     end
   end
 
@@ -169,7 +209,11 @@ defmodule PortalWeb.Policies.Postures do
   def unconnected_providers(state) do
     if checks(state) == :custom do
       referenced = provider_types(state.wire)
-      Enum.filter(Fields.providers(), &(&1 != :firezone and &1 in referenced and &1 not in state.connected))
+
+      Enum.filter(
+        Fields.providers(),
+        &(&1 != :firezone and &1 in referenced and &1 not in state.connected)
+      )
     else
       []
     end
@@ -185,8 +229,13 @@ defmodule PortalWeb.Policies.Postures do
   end
 
   defp provider_types(%{"not" => node}), do: provider_types(node)
-  defp provider_types(%{"and" => nodes}) when is_list(nodes), do: Enum.flat_map(nodes, &provider_types/1)
-  defp provider_types(%{"or" => nodes}) when is_list(nodes), do: Enum.flat_map(nodes, &provider_types/1)
+
+  defp provider_types(%{"and" => nodes}) when is_list(nodes),
+    do: Enum.flat_map(nodes, &provider_types/1)
+
+  defp provider_types(%{"or" => nodes}) when is_list(nodes),
+    do: Enum.flat_map(nodes, &provider_types/1)
+
   defp provider_types(_node), do: []
 
   @doc "Pretty JSON for a wire map, with leaf keys in reading order."
@@ -245,18 +294,29 @@ defmodule PortalWeb.Policies.Postures do
   defp leading(text), do: byte_size(text) - byte_size(String.trim_leading(text))
 
   defp syntax_message({:unexpected_end, _offset}), do: "unexpected end of input"
-  defp syntax_message({:invalid_byte, _offset, byte}), do: "unexpected character #{inspect(<<byte>>)}"
-  defp syntax_message({:unexpected_sequence, _offset, bytes}), do: "invalid sequence #{inspect(bytes)}"
 
-  defp syntax_span(text, {:unexpected_end, _offset}), do: char_span(text, max(byte_size(text) - 1, 0), 1)
-  defp syntax_span(text, {:invalid_byte, offset, _byte}), do: char_span(text, offset + leading(text), 1)
-  defp syntax_span(text, {:unexpected_sequence, offset, bytes}), do: char_span(text, offset + leading(text), byte_size(bytes))
+  defp syntax_message({:invalid_byte, _offset, byte}),
+    do: "unexpected character #{inspect(<<byte>>)}"
+
+  defp syntax_message({:unexpected_sequence, _offset, bytes}),
+    do: "invalid sequence #{inspect(bytes)}"
+
+  defp syntax_span(text, {:unexpected_end, _offset}),
+    do: char_span(text, max(byte_size(text) - 1, 0), 1)
+
+  defp syntax_span(text, {:invalid_byte, offset, _byte}),
+    do: char_span(text, offset + leading(text), 1)
+
+  defp syntax_span(text, {:unexpected_sequence, offset, bytes}),
+    do: char_span(text, offset + leading(text), byte_size(bytes))
 
   # The browser counts characters, the decoder counts bytes.
   defp char_span(text, start, length) do
     start = min(start, byte_size(text))
     length = min(length, byte_size(text) - start)
-    {String.length(binary_part(text, 0, start)), max(String.length(binary_part(text, start, length)), 1)}
+
+    {String.length(binary_part(text, 0, start)),
+     max(String.length(binary_part(text, start, length)), 1)}
   end
 
   defp pretty_node(map, _indent) when is_map(map) and map_size(map) == 0, do: "{}"
@@ -265,7 +325,9 @@ defmodule PortalWeb.Policies.Postures do
     members =
       map
       |> Enum.sort_by(fn {key, _value} -> key_rank(key) end)
-      |> Enum.map(fn {key, value} -> [pad(indent + 1), JSON.encode!(key), ": ", pretty_node(value, indent + 1)] end)
+      |> Enum.map(fn {key, value} ->
+        [pad(indent + 1), JSON.encode!(key), ": ", pretty_node(value, indent + 1)]
+      end)
       |> Enum.intersperse(",\n")
 
     ["{\n", members, "\n", pad(indent), "}"]
@@ -277,7 +339,11 @@ defmodule PortalWeb.Policies.Postures do
     if Enum.all?(list, &(not is_map(&1) and not is_list(&1))) do
       ["[", Enum.map_join(list, ", ", &JSON.encode!/1), "]"]
     else
-      items = list |> Enum.map(&[pad(indent + 1), pretty_node(&1, indent + 1)]) |> Enum.intersperse(",\n")
+      items =
+        list
+        |> Enum.map(&[pad(indent + 1), pretty_node(&1, indent + 1)])
+        |> Enum.intersperse(",\n")
+
       ["[\n", items, "\n", pad(indent), "]"]
     end
   end
@@ -336,10 +402,14 @@ defmodule PortalWeb.Policies.Postures do
       |> Enum.map(fn name -> @providers |> Map.fetch!(name) |> elem(1) end)
     end
 
-    def trust_anchors?(account_id) do
-      from(t in Portal.TrustAnchorCertificate, where: t.account_id == ^account_id)
+    def list_trust_anchors(account_id) do
+      from(t in Portal.TrustAnchor,
+        where: t.account_id == ^account_id and not t.system,
+        order_by: [t.name, t.id],
+        select: %{id: t.id, name: t.name}
+      )
       |> Safe.unscoped()
-      |> Safe.exists?()
+      |> Safe.all()
     end
   end
 end

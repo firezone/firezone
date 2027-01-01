@@ -9,18 +9,18 @@ use anyhow::{Context as _, Result, anyhow};
 use backoff::ExponentialBackoffBuilder;
 use bin_shared::{
     DnsControlMethod, DnsController, TOKEN_ENV_KEY, TunDeviceManager, device_id, device_info,
-    new_dns_notifier, new_network_notifier, new_resume_notifier,
+    new_dns_notifier, new_network_notifier,
     platform::{UdpSocketFactory, tcp_socket_factory},
     signals,
 };
 use clap::Parser;
+use client_shared::ResetReason;
 use futures::StreamExt as _;
 use ip_network::IpNetwork;
 use opentelemetry_otlp::WithExportConfig as _;
-use opentelemetry_sdk::metrics::SdkMeterProvider;
-use phoenix_channel::PhoenixChannel;
-use phoenix_channel::get_user_agent;
-use phoenix_channel::{DeviceInfo, LoginUrl};
+use portal_socket::PortalSocket;
+use portal_socket::get_user_agent;
+use portal_socket::{DeviceInfo, LoginUrl};
 use secrecy::SecretString;
 use std::{
     net::IpAddr,
@@ -28,7 +28,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use telemetry::{SentryMeterProvider, analytics, otel};
+use telemetry::{analytics, otel};
 use tokio::time::Instant;
 use x509_keystore::ValidationError;
 
@@ -118,16 +118,7 @@ struct Cli {
     #[arg(long, env = "FIREZONE_NO_TELEMETRY", default_value_t = false)]
     no_telemetry: bool,
 
-    /// Where to export metrics to.
-    ///
-    /// This configuration option is private API and has no stability guarantees.
-    /// It may be removed / changed anytime.
-    #[arg(long, hide = true, env = "FIREZONE_METRICS", default_value = "sentry")]
-    metrics: Option<MetricsExporter>,
-
-    /// Send metrics to a custom OTLP collector.
-    ///
-    /// By default, Firezone's hosted OTLP collector is used.
+    /// Also send metrics to an OTLP collector over gRPC.
     ///
     /// This configuration option is private API and has no stability guarantees.
     /// It may be removed / changed anytime.
@@ -163,12 +154,6 @@ struct Cli {
     /// spooling and uploading them is always controlled by the portal.
     #[arg(long, env = "FIREZONE_FLOW_LOGS", default_value_t = false)]
     flow_logs: bool,
-}
-
-#[derive(Debug, Clone, Copy, clap::ValueEnum)]
-enum MetricsExporter {
-    OtelCollector,
-    Sentry,
 }
 
 impl Cli {
@@ -228,7 +213,7 @@ fn main() {
 }
 
 fn try_main() -> Result<()> {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow!("Failed to install default crypto provider"))?;
 
@@ -324,7 +309,7 @@ fn try_main() -> Result<()> {
     let mut dns_controller = DnsController { dns_control_method };
     // Deactivate Firezone DNS control in case the system or Tunnel service crashed
     // and we need to recover. <https://github.com/firezone/firezone/issues/4899>
-    dns_controller.deactivate()?;
+    dns_controller.deactivate();
 
     let rt = async_runtime::current_thread()?;
 
@@ -393,44 +378,30 @@ fn try_main() -> Result<()> {
     let mut last_connlib_start_instant = Some(Instant::now());
 
     rt.block_on(async {
-        if let Some(backend) = cli.metrics {
-            let resource = otel::default_resource_with([
-                otel_attributes::service_name!(),
-                otel_attributes::service_version!(),
-                otel::service_instance_id(firezone_id.clone()),
-            ]);
+        let resource = otel::default_resource_with([
+            otel_attributes::service_name!(),
+            otel_attributes::service_version!(),
+        ]);
 
-            match (backend, cli.otlp_grpc_endpoint) {
-                (MetricsExporter::Sentry, _) => {
-                    opentelemetry::global::set_meter_provider(SentryMeterProvider::default());
-                }
-                (MetricsExporter::OtelCollector, Some(endpoint)) => {
-                    opentelemetry::global::set_meter_provider(
-                        SdkMeterProvider::builder()
-                            .with_periodic_exporter(tonic_otlp_exporter(endpoint)?)
-                            .with_resource(resource)
-                            .build(),
-                    )
-                }
-                (MetricsExporter::OtelCollector, None) => {
-                    opentelemetry::global::set_meter_provider(
-                        SdkMeterProvider::builder().with_resource(resource).build(),
-                    )
-                }
+        let otlp_exporter = cli.otlp_grpc_endpoint.map(tonic_otlp_exporter).transpose()?;
+        otel_metrics_export::install_meter_provider(|builder| {
+            let builder = builder.with_resource(resource);
+
+            match otlp_exporter {
+                Some(exporter) => builder.with_periodic_exporter(exporter),
+                None => builder,
             }
-        }
+        });
 
-        // The Headless Client will bail out here if there's no Internet, because `PhoenixChannel` will try to
+        // The Headless Client will bail out here if there's no Internet, because `PortalSocket` will try to
         // resolve the portal host and fail. This is intentional behavior. The Headless Client should always be running under a manager like `systemd` or Windows' Service Controller,
         // so when it fails it will be restarted with backoff. `systemd` can additionally make us wait
         // for an Internet connection if it launches us at startup.
         // When running interactively, it is useful for the user to see that we can't reach the portal.
-        let portal = PhoenixChannel::disconnected(
+        let portal = PortalSocket::disconnected(
             url,
-            Some(token),
+            token,
             get_user_agent("headless-client", env!("CARGO_PKG_VERSION")),
-            "client",
-            (),
             move || {
                 ExponentialBackoffBuilder::default()
                     .with_max_elapsed_time(max_partition_time)
@@ -438,25 +409,25 @@ fn try_main() -> Result<()> {
             },
             Arc::new(tcp_socket_factory),
         );
-        if let Some(dir) = flow_logs_dir.clone() {
-            flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory));
-        }
+        let flow_log_uploader = flow_logs_dir
+            .map(|dir| flow_log_upload::spawn(dir, Arc::new(tcp_socket_factory)));
 
-        let listen_port =
-            client_shared::free_udp_port().context("Failed to find a free UDP port")?;
-        let config = client_shared::SessionConfig::new(listen_port)
+        let metrics_exporter =
+            otel_metrics_export::Exporter::spawn(Arc::new(tcp_socket_factory));
+
+        let config = client_shared::SessionConfig::default()
             .with_internet_resource_active(cli.activate_internet_resource)
             .with_dns_servers(dns_controller.system_resolvers())
             .with_additional_host_candidates(cli.additional_host_candidates.clone())
-            .with_flow_logs_dir(flow_logs_dir.clone())
+            .with_flow_log_uploader(flow_log_uploader)
             .with_local_flow_logs(cli.flow_logs);
         let (session, mut event_stream) = client_shared::Session::connect(
             Arc::new(tcp_socket_factory),
             Arc::new(UdpSocketFactory::default()),
             portal,
             config,
-        )
-        .context("Failed to start connlib")?;
+            metrics_exporter.handle(),
+        );
 
         analytics::new_session(firezone_id.clone(), cli.api_url.to_string());
 
@@ -473,10 +444,6 @@ fn try_main() -> Result<()> {
             .await
             .inspect_err(|e| tracing::info!("Failed to initialize network change monitor: {e:#}"))
             .unwrap_or_default();
-        let mut resume_notifier = new_resume_notifier()
-            .await
-            .inspect_err(|e| tracing::info!("Failed to initialize resume monitor: {e:#}"))
-            .unwrap_or_default();
         drop(tokio_handle);
 
         let tun = tun_device.make_tun()?;
@@ -489,7 +456,7 @@ fn try_main() -> Result<()> {
                     break Ok(());
                 },
                 () = hangup.recv() => {
-                    session.reset("SIGHUP".to_owned());
+                    session.reset(ResetReason::RequestedByUser);
                     continue;
                 },
                 result = dns_notifier.next() => {
@@ -502,12 +469,7 @@ fn try_main() -> Result<()> {
                 },
                 result = network_notifier.next() => {
                     result.context("Network notifier stream ended")??;
-                    session.reset("network changed".to_owned());
-                    continue;
-                },
-                result = resume_notifier.next() => {
-                    result.context("Resume notifier stream ended")??;
-                    session.reset("resumed from sleep".to_owned());
+                    session.reset(ResetReason::NetworkChanged);
                     continue;
                 },
                 event = event_stream.next() => event.context("event stream unexpectedly ran empty")?,
@@ -550,8 +512,12 @@ fn try_main() -> Result<()> {
 
         drop(session);
 
-        // Drain the event-stream to allow the event-loop to gracefully shutdown.
-        let _ = tokio::time::timeout(Duration::from_secs(1), event_stream.drain()).await;
+        // Drain the event-stream to allow the event-loop to gracefully shutdown, then flush the metrics.
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            event_stream.drain().await;
+            metrics_exporter.await;
+        })
+        .await;
 
         telemetry::stop();
 

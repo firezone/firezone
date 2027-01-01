@@ -32,8 +32,6 @@ defmodule Portal.OAuth.ClientMetadata do
   @icon_types ~w[image/png image/jpeg image/gif image/webp image/x-icon image/vnd.microsoft.icon]
 
   @timeout :timer.seconds(5)
-  # Shared by the logo and the favicon attempt.
-  @icon_timeout :timer.seconds(5)
   # Client ID Metadata Documents are deliberately small. Keeping the draft's
   # recommended 5 KiB limit also prevents a pre-authentication egress endpoint
   # from becoming a cheap memory-amplification primitive.
@@ -123,7 +121,7 @@ defmodule Portal.OAuth.ClientMetadata do
          {:ok, document} <- decode(response.body),
          :ok <- validate_document(document, client_id) do
       document
-      |> changeset(client_id, cache_until(response), fetch_icon(document), origin(client_id))
+      |> changeset(client_id, cache_until(response), fetch_icon(document), origin(response))
       |> save(store?)
     else
       {:error, reason} = error ->
@@ -220,8 +218,11 @@ defmodule Portal.OAuth.ClientMetadata do
   defp valid_jwks_uri?(value) when is_binary(value) do
     case URI.new(value) do
       {:ok, %URI{scheme: "https", host: host, port: port, userinfo: nil, fragment: nil}}
-      when is_binary(host) and host != "" and port in 1..65_535 -> true
-      _ -> false
+      when is_binary(host) and host != "" and port in 1..65_535 ->
+        true
+
+      _ ->
+        false
     end
   end
 
@@ -253,7 +254,8 @@ defmodule Portal.OAuth.ClientMetadata do
           private_use_scheme -> private_use_scheme not in @script_schemes
         end
 
-      _other -> false
+      _other ->
+        false
     end
   end
 
@@ -265,11 +267,17 @@ defmodule Portal.OAuth.ClientMetadata do
   # it just shows its initial instead. Tried in the order a client would expect
   # it to be honoured.
   defp fetch_icon(document) do
-    deadline = System.monotonic_time(:millisecond) + @icon_timeout
+    deadline = System.monotonic_time(:millisecond) + icon_timeout()
 
     [document["logo_uri"], favicon_uri(document["client_uri"])]
     |> Enum.reject(&is_nil/1)
     |> Enum.find_value(&get_icon(&1, deadline))
+  end
+
+  # Shared by the logo and the favicon attempt.
+  defp icon_timeout do
+    Portal.Config.fetch_env!(:portal, __MODULE__)
+    |> Keyword.fetch!(:icon_timeout)
   end
 
   defp favicon_uri(nil), do: nil
@@ -340,30 +348,19 @@ defmodule Portal.OAuth.ClientMetadata do
   defp save(changeset, true), do: Database.upsert_client(changeset)
   defp save(changeset, false), do: Ecto.Changeset.apply_action(changeset, :insert)
 
-  # Where the document was actually served from. Recorded for the consent
-  # screen: the name and logo are whatever the client wrote about itself, so
-  # the address it answered on is the part worth showing next to them. Best
-  # effort, and never fatal - a client whose host will not resolve here has
-  # already served its document.
-  defp origin(client_id) do
-    with %URI{host: host} when is_binary(host) <- URI.parse(client_id),
-         ips when ips != [] <- resolve(host) do
-      {region, city} = locate(hd(ips))
-      {ips, region, city}
-    else
-      _other -> {[], nil, nil}
+  # Where the document was actually served from: the address the request was
+  # pinned to after its public-address check. Recorded for the consent screen:
+  # the name and logo are whatever the client wrote about itself, so the
+  # address it answered on is the part worth showing next to them.
+  defp origin(%Req.Response{} = response) do
+    case Req.Response.get_private(response, :ssrf_protection_address) do
+      nil ->
+        {[], nil, nil}
+
+      ip ->
+        {region, city} = locate(ip)
+        {[ip], region, city}
     end
-  end
-
-  defp resolve(host) do
-    charlist = String.to_charlist(host)
-
-    Enum.flat_map([:inet, :inet6], fn family ->
-      case :inet.getaddrs(charlist, family) do
-        {:ok, addresses} -> addresses
-        {:error, _reason} -> []
-      end
-    end)
   end
 
   defp locate(ip) do

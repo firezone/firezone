@@ -82,6 +82,14 @@ defmodule Portal.Config.Definitions do
   """
   defconfig(:azure_app_configuration_cache_path, :string, default: nil)
 
+  @doc """
+  URL of a Key Vault in another region with a copy of the secrets that App
+  Configuration refers to, e.g. `https://fzstandbyprod.vault.azure.net`. The
+  portal boots from it when the settings cannot be read and there is no cached
+  copy, as on a new VM during an outage of the main region.
+  """
+  defconfig(:azure_key_vault_standby_url, :string, default: nil)
+
   ##############################################
   ## Background Jobs
   ##############################################
@@ -268,6 +276,32 @@ defmodule Portal.Config.Definitions do
       |> Portal.Changeset.validate_uri(key, require_trailing_slash: true)
       |> Portal.Changeset.normalize_url(key)
     end
+  )
+
+  @doc """
+  The URL Clients and Gateways POST OTLP metrics to, e.g. `https://otlp.firezone.dev/v1/metrics`.
+  Metrics export is off while unset.
+  """
+  defconfig(:otlp_metrics_ingest_url, :string,
+    default: nil,
+    changeset: fn changeset, key ->
+      Portal.Changeset.validate_uri(changeset, key, schemes: ["https"])
+    end
+  )
+
+  @doc """
+  How often Clients and Gateways export OTLP metrics.
+  """
+  defconfig(:otlp_metrics_export_interval_secs, :integer, default: 60)
+
+  @doc """
+  Base64-encoded PEM of the Ed25519 private key that signs the tokens Clients
+  and Gateways present to the OTLP ingest proxy. Metrics export is off while unset.
+  """
+  defconfig(:otel_ingest_jwt_private_key, :string,
+    default: nil,
+    sensitive: true,
+    changeset: &Portal.Changeset.validate_base64/2
   )
 
   @doc """
@@ -548,6 +582,37 @@ defmodule Portal.Config.Definitions do
   defconfig(:slug_registry_table_url, :string, default: nil)
 
   @doc """
+  Where the device CA key of each account is kept: `db` in this portal's database, or `azure`
+  in the Azure Key Vault at DEVICE_CA_KEY_VAULT_URL. Unset, the portal creates no device CAs.
+  """
+  defconfig(
+    :device_ca_key_storage,
+    Ecto.ParameterizedType.init(Ecto.Enum, values: [:db, :azure]),
+    default: nil
+  )
+
+  @doc "URL of the Azure Key Vault for the device CA keys, when DEVICE_CA_KEY_STORAGE is `azure`."
+  defconfig(:device_ca_key_vault_url, :string, default: nil)
+
+  @doc """
+  Where the private key of a new Okta directory is made: `db` in this portal's database, or
+  `azure` in the customer key vault at CUSTOMER_KEY_VAULT_URL, which then signs for the portal.
+  """
+  defconfig(
+    :okta_key_storage,
+    Ecto.ParameterizedType.init(Ecto.Enum, values: [:db, :azure]),
+    default: :db
+  )
+
+  @doc """
+  URL of the Azure Key Vault that holds the keys the portal keeps for customers, for example
+  https://fzcustomerkeysprod.vault.azure.net. A feature uses it when its own key storage setting is
+  `azure` or when a record points at a key in it. Okta directories whose key_id is set sign with
+  their key here. Directories without a key_id sign with the key in this portal's database.
+  """
+  defconfig(:customer_key_vault_url, :string, default: nil)
+
+  @doc """
   Blob container in the other Firezone Cloud region that a region transfer
   uploads accounts to, for example
   https://firezonetransfereu.blob.core.windows.net/transfers.
@@ -772,6 +837,26 @@ defmodule Portal.Config.Definitions do
   )
 
   @doc """
+  Replacement for `tokens_key_base`. When it and `tokens_salt_12_11_2026` are set, new tokens
+  are signed with them, and tokens signed with `tokens_key_base` and `tokens_salt` are still
+  accepted.
+  """
+  defconfig(:tokens_key_base_12_11_2026, :string,
+    sensitive: true,
+    default: nil,
+    changeset: &Portal.Changeset.validate_base64/2
+  )
+
+  @doc """
+  Replacement for `tokens_salt`. See `tokens_key_base_12_11_2026`.
+  """
+  defconfig(:tokens_salt_12_11_2026, :string,
+    sensitive: true,
+    default: nil,
+    changeset: &Portal.Changeset.validate_base64/2
+  )
+
+  @doc """
   Primary secret key base for the Phoenix application.
   """
   defconfig(:secret_key_base, :string,
@@ -984,8 +1069,11 @@ defmodule Portal.Config.Definitions do
     default: nil,
     sensitive: true,
     dump: fn
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      value -> value
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      value ->
+        value
     end
   )
 
@@ -999,8 +1087,11 @@ defmodule Portal.Config.Definitions do
     default: nil,
     sensitive: true,
     dump: fn
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      value -> value
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      value ->
+        value
     end
   )
 
@@ -1052,8 +1143,11 @@ defmodule Portal.Config.Definitions do
   defconfig(:sign_up_follow_up_from_email, :string,
     default: nil,
     dump: fn
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      value -> value
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      value ->
+        value
     end
   )
 
@@ -1063,8 +1157,11 @@ defmodule Portal.Config.Definitions do
   defconfig(:sign_up_follow_up_bcc_email, :string,
     default: nil,
     dump: fn
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      value -> value
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      value ->
+        value
     end
   )
 
@@ -1095,7 +1192,7 @@ defmodule Portal.Config.Definitions do
   defconfig(:otlp_metrics_endpoint, :string,
     default: nil,
     changeset: fn changeset, key ->
-      Portal.Changeset.validate_uri(changeset, key, schemes: ["https"])
+      Portal.Changeset.validate_uri(changeset, key, schemes: ["http", "https"])
     end
   )
 
@@ -1105,7 +1202,7 @@ defmodule Portal.Config.Definitions do
   defconfig(:otlp_traces_endpoint, :string,
     default: nil,
     changeset: fn changeset, key ->
-      Portal.Changeset.validate_uri(changeset, key, schemes: ["https"])
+      Portal.Changeset.validate_uri(changeset, key, schemes: ["http", "https"])
     end
   )
 
@@ -1114,6 +1211,7 @@ defmodule Portal.Config.Definitions do
   `OTEL_EXPORTER_OTLP_HEADERS`.
 
   Set to `azure-managed-identity` to send a managed identity token for Azure Monitor instead.
+  The OTLP endpoints must then use `https`.
   """
   defconfig(
     :otlp_auth,
@@ -1131,7 +1229,10 @@ defmodule Portal.Config.Definitions do
     default: [],
     sensitive: true,
     changeset: fn changeset, key ->
-      Ecto.Changeset.validate_format(changeset, key, ~r/^[^=]*[^=\s][^=]*=([^%]|%[[:xdigit:]]{2})*$/,
+      Ecto.Changeset.validate_format(
+        changeset,
+        key,
+        ~r/^[^=]*[^=\s][^=]*=([^%]|%[[:xdigit:]]{2})*$/,
         message: "must be a key=value pair with a percent-encoded value"
       )
     end,
@@ -1400,5 +1501,4 @@ defmodule Portal.Config.Definitions do
       |> Portal.Changeset.validate_fqdn(key)
     end
   )
-
 end

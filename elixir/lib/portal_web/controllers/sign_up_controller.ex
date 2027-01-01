@@ -135,7 +135,9 @@ defmodule PortalWeb.SignUpController do
     case Portal.Authentication.create_portal_session(actor, provider.id, context, expires_at) do
       {:ok, session} ->
         conn
-        |> PortalWeb.Cookie.Session.put(account.id, %PortalWeb.Cookie.Session{session_id: session.id})
+        |> PortalWeb.Cookie.Session.put(account.id, %PortalWeb.Cookie.Session{
+          session_id: session.id
+        })
         |> PortalWeb.Cookie.LastUsedProvider.put(provider.id)
         |> Redirector.portal_signed_in(account, %{}, actor)
 

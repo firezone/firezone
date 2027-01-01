@@ -123,6 +123,14 @@ window.addEventListener("keydown", (event) => {
     return;
   }
 
+  // Enter activates a plain button (it never submits a form), so let it through.
+  if (
+    event.target instanceof HTMLButtonElement &&
+    event.target.type === "button"
+  ) {
+    return;
+  }
+
   if (event.target.closest("[data-prevent-enter-submit]")) {
     event.preventDefault();
   }

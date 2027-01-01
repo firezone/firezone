@@ -41,7 +41,8 @@ defmodule PortalAPI.ClientController do
       ],
       online: [
         in: :query,
-        description: "Filter to Clients that are connected (`true`) or not connected (`false`) right now",
+        description:
+          "Filter to Clients that are connected (`true`) or not connected (`false`) right now",
         schema: %OpenApiSpex.Schema{type: :boolean}
       ],
       last_seen_before: [
@@ -310,7 +311,12 @@ defmodule PortalAPI.ClientController do
     with {:ok, client} <- Database.fetch_client(id, subject),
          [client] = put_actor_id([client], subject),
          {:ok, deleted} <- Database.delete_client(client, subject) do
-      json(conn, JSON.encode(%{deleted | actor_id: client.actor_id}, schema: PortalAPI.Schemas.Client.GetSchema))
+      json(
+        conn,
+        JSON.encode(%{deleted | actor_id: client.actor_id},
+          schema: PortalAPI.Schemas.Client.GetSchema
+        )
+      )
     else
       error -> Error.handle(conn, error)
     end
@@ -409,8 +415,7 @@ defmodule PortalAPI.ClientController do
     end
 
     defp filter_by_actor_id(queryable, actor_id) do
-      {queryable,
-       dynamic(exists(from(da in device_actors(), where: da.actor_id == ^actor_id)))}
+      {queryable, dynamic(exists(from(da in device_actors(), where: da.actor_id == ^actor_id)))}
     end
 
     defp device_actors do

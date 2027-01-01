@@ -19,8 +19,12 @@ defmodule Portal.Types.IP do
 
   def equal?(left, right), do: left == right
 
-  def cast(tuple) when tuple_size(tuple) == 4, do: {:ok, normalize(%Postgrex.INET{address: tuple})}
-  def cast(tuple) when tuple_size(tuple) == 8, do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+  def cast(tuple) when tuple_size(tuple) == 4,
+    do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
+  def cast(tuple) when tuple_size(tuple) == 8,
+    do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
   def cast(%Postgrex.INET{} = inet), do: {:ok, normalize(inet)}
 
   def cast(binary) when is_binary(binary) do
@@ -35,8 +39,13 @@ defmodule Portal.Types.IP do
   def cast(_), do: :error
 
   def dump(%Postgrex.INET{} = inet), do: {:ok, normalize(inet)}
-  def dump(tuple) when tuple_size(tuple) == 4, do: {:ok, normalize(%Postgrex.INET{address: tuple})}
-  def dump(tuple) when tuple_size(tuple) == 8, do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
+  def dump(tuple) when tuple_size(tuple) == 4,
+    do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
+  def dump(tuple) when tuple_size(tuple) == 8,
+    do: {:ok, normalize(%Postgrex.INET{address: tuple})}
+
   def dump(_), do: :error
 
   def load(%Postgrex.INET{} = inet), do: {:ok, normalize(inet)}
@@ -55,7 +64,22 @@ defmodule Portal.Types.IP do
 
   def unmap(address), do: address
 
-  defp normalize(%Postgrex.INET{address: {0, 0, 0, 0, 0, 0xFFFF, _, _} = address, netmask: netmask} = inet)
+  @doc """
+  Returns the rate limit key part for a client address.
+
+  One host usually controls a whole IPv6 /64, so all of its addresses share one key.
+  """
+  @spec rate_limit_key(:inet.ip_address()) :: String.t()
+  def rate_limit_key(address) do
+    case unmap(address) do
+      {a, b, c, d, _, _, _, _} -> "#{:inet.ntoa({a, b, c, d, 0, 0, 0, 0})}/64"
+      ipv4 -> ipv4 |> :inet.ntoa() |> Kernel.to_string()
+    end
+  end
+
+  defp normalize(
+         %Postgrex.INET{address: {0, 0, 0, 0, 0, 0xFFFF, _, _} = address, netmask: netmask} = inet
+       )
        when netmask in [nil, 128] do
     %{inet | address: unmap(address), netmask: nil}
   end

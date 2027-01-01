@@ -44,15 +44,15 @@
     @Published private(set) var downloadURL: URL?
 
     init(
-      configuration: Configuration? = nil,
+      configuration: Configuration,
       userDefaults: UserDefaults,
       sessionNotification: SessionNotificationProtocol
     ) {
-      self.configuration = configuration ?? Configuration.shared
+      self.configuration = configuration
       self.userDefaults = userDefaults
       self.sessionNotification = sessionNotification
 
-      guard let versionCheckUrl = URL(string: "https://www.firezone.dev/api/releases"),
+      guard let versionCheckUrl = URL(string: "https://rest-api.firezone.dev/releases"),
         let versionString = UpdateNotification.isDebugUpdateCheck
           ? "1.0.0" : Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
         let marketingVersion = try? SemanticVersion(versionString)
@@ -143,7 +143,6 @@
 
     private static func latestReleaseURL() -> URL {
       // Static URL literal is guaranteed valid
-      // swiftlint:disable:next force_unwrapping
       return URL(string: "https://www.firezone.dev/dl/firezone-client-macos/latest")!
     }
   }

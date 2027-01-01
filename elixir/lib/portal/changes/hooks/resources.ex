@@ -50,12 +50,15 @@ defmodule Portal.Changes.Hooks.Resources do
 
   # Editing the devices a pool names concerns only the devices that left it. Every other
   # change to who a pool holds can move any device in or out, so it expires the whole pool.
-  defp revoke_criteria_change(%{device_membership_criteria: criteria}, %{device_membership_criteria: criteria}) do
+  defp revoke_criteria_change(%{device_membership_criteria: criteria}, %{
+         device_membership_criteria: criteria
+       }) do
     :ok
   end
 
   defp revoke_criteria_change(old_resource, resource) do
-    with {:ok, old_ids} <- DeviceMembershipCriteria.device_ids(old_resource.device_membership_criteria),
+    with {:ok, old_ids} <-
+           DeviceMembershipCriteria.device_ids(old_resource.device_membership_criteria),
          {:ok, ids} <- DeviceMembershipCriteria.device_ids(resource.device_membership_criteria) do
       Database.delete_policy_authorizations_toward(resource, old_ids -- ids)
     else

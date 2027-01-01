@@ -65,8 +65,10 @@ defmodule PortalAPI.Schemas.Policy.PostureLeaf do
   @field_groups (for {provider, fields} <- Fields.registry(), {field, type} <- fields do
                    {"#{provider}.#{field}", type, provider == :firezone}
                  end)
-                |> Enum.group_by(fn {_field, type, single_row?} -> {type, single_row?} end,
-                  fn {field, _type, _single_row?} -> field end)
+                |> Enum.group_by(
+                  fn {_field, type, single_row?} -> {type, single_row?} end,
+                  fn {field, _type, _single_row?} -> field end
+                )
                 |> Enum.sort()
 
   @string %Schema{type: :string, maxLength: 1024}
@@ -76,59 +78,92 @@ defmodule PortalAPI.Schemas.Policy.PostureLeaf do
     boolean: %Schema{type: :boolean},
     integer: %Schema{type: :integer},
     float: %Schema{type: :number},
-    version: %Schema{type: :string, maxLength: 1024, description: "Segment-wise version, or @latest for firezone.last_seen_version only"},
+    version: %Schema{
+      type: :string,
+      maxLength: 1024,
+      description:
+        "Segment-wise version, or @latest or @latest-Nd (N from 0 to 90) for firezone.last_seen_version only"
+    },
     datetime: %Schema{type: :string, format: :"date-time", maxLength: 1024},
     string_array: @string
   }
 
   @variants (for {{type, single_row?}, fields} <- @field_groups,
-                {kind, operators} <-
-                  Fields.operators(type)
-                  |> Enum.group_by(fn op ->
-                    cond do
-                      op in Postures.no_value_operators() -> :no_value
-                      op in Postures.list_operators() -> :list
-                      op in [:matches, :does_not_match] -> :regex
-                      op in [:within_last, :not_within_last] -> :duration
-                      true -> :scalar
-                    end
-                  end)
-                  |> Enum.sort() do
-              value =
-                case kind do
-                  :no_value -> %Schema{type: :object, nullable: true, enum: [nil], description: "Omit value or use null for this operator"}
-                  :list -> %Schema{type: :array, minItems: 1, maxItems: 100, items: @string}
-                  :regex -> %Schema{type: :string, maxLength: 256, description: "Regular expression; at most 256 bytes"}
-                  :duration -> %Schema{type: :string, maxLength: 1024, description: "Positive ISO 8601 duration, such as PT24H or P30D"}
-                  :scalar -> Map.fetch!(@scalar_values, type)
-                end
+                 {kind, operators} <-
+                   Fields.operators(type)
+                   |> Enum.group_by(fn op ->
+                     cond do
+                       op in Postures.no_value_operators() -> :no_value
+                       op in Postures.list_operators() -> :list
+                       op in [:matches, :does_not_match] -> :regex
+                       op in [:within_last, :not_within_last] -> :duration
+                       true -> :scalar
+                     end
+                   end)
+                   |> Enum.sort() do
+               value =
+                 case kind do
+                   :no_value ->
+                     %Schema{
+                       type: :object,
+                       nullable: true,
+                       enum: [nil],
+                       description: "Omit value or use null for this operator"
+                     }
 
-              properties = %{
-                field: %Schema{type: :string, enum: Enum.sort(fields), description: "#{type} field; see PolicyPostureNode for platform applicability"},
-                op: %Schema{type: :string, enum: Enum.map(operators, &Atom.to_string/1)},
-                value: value
-              }
+                   :list ->
+                     %Schema{type: :array, minItems: 1, maxItems: 100, items: @string}
 
-              properties =
-                if single_row? do
-                  properties
-                else
-                  Map.put(properties, :rows, %Schema{
-                    type: :string,
-                    enum: ["any", "all"],
-                    default: "any",
-                    description: "Match any or every provider row; applies to this leaf independently"
-                  })
-                end
+                   :regex ->
+                     %Schema{
+                       type: :string,
+                       maxLength: 256,
+                       description: "Regular expression; at most 256 bytes"
+                     }
 
-              %Schema{
-                title: "#{type} #{kind} #{if single_row?, do: "device", else: "provider"} comparison",
-                type: :object,
-                properties: properties,
-                required: if(kind == :no_value, do: [:field, :op], else: [:field, :op, :value]),
-                additionalProperties: false
-              }
-            end)
+                   :duration ->
+                     %Schema{
+                       type: :string,
+                       maxLength: 1024,
+                       description: "Positive ISO 8601 duration, such as PT24H or P30D"
+                     }
+
+                   :scalar ->
+                     Map.fetch!(@scalar_values, type)
+                 end
+
+               properties = %{
+                 field: %Schema{
+                   type: :string,
+                   enum: Enum.sort(fields),
+                   description: "#{type} field; see PolicyPostureNode for platform applicability"
+                 },
+                 op: %Schema{type: :string, enum: Enum.map(operators, &Atom.to_string/1)},
+                 value: value
+               }
+
+               properties =
+                 if single_row? do
+                   properties
+                 else
+                   Map.put(properties, :rows, %Schema{
+                     type: :string,
+                     enum: ["any", "all"],
+                     default: "any",
+                     description:
+                       "Match any or every provider row; applies to this leaf independently"
+                   })
+                 end
+
+               %Schema{
+                 title:
+                   "#{type} #{kind} #{if single_row?, do: "device", else: "provider"} comparison",
+                 type: :object,
+                 properties: properties,
+                 required: if(kind == :no_value, do: [:field, :op], else: [:field, :op, :value]),
+                 additionalProperties: false
+               }
+             end)
 
   OpenApiSpex.schema(%{
     title: "PolicyPostureLeaf",
@@ -141,10 +176,15 @@ defmodule PortalAPI.Schemas.Policy.PostureLeaf do
     Value length limits are enforced in bytes by the policy parser, including
     each string in a list. The parser additionally checks regex syntax,
     versions, CIDR address families, positive durations, and the `@latest`
-    macro. See PolicyPostureNode for platform and missing-data semantics.
+    and `@latest-Nd` macros. See PolicyPostureNode for platform and missing-data semantics.
     """,
     type: :object,
     oneOf: @variants,
-    example: %{"field" => "intune.compliance_state", "op" => "is", "value" => "compliant", "rows" => "all"}
+    example: %{
+      "field" => "intune.compliance_state",
+      "op" => "is",
+      "value" => "compliant",
+      "rows" => "all"
+    }
   })
 end

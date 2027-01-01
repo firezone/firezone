@@ -6,10 +6,10 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import dev.firezone.android.core.DebugOverrides
+import dev.firezone.android.tunnel.ConnlibConnection
+import dev.firezone.android.tunnel.ConnlibSession
 import dev.firezone.android.tunnel.SessionFactory
-import dev.firezone.android.tunnel.TunnelConnection
 import dev.firezone.android.tunnel.TunnelService
-import dev.firezone.android.tunnel.TunnelSession
 import uniffi.connlib.SessionInterface
 import uniffi.connlib.connectAndroid
 
@@ -26,8 +26,8 @@ object TunnelModule {
                     tlsIdentity = tlsIdentity,
                 )
 
-            TunnelConnection(
-                object : TunnelSession, SessionInterface by session {
+            ConnlibConnection(
+                object : ConnlibSession, SessionInterface by session {
                     override fun close() = session.close()
                 },
                 events,

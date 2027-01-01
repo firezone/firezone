@@ -8,8 +8,8 @@ feature once, although they don't exercise every combination of features.
 2. Exe only, Manual startup, CLI only, No DNS (Embedded / IoT)
 3. Exe only, Manual startup, CLI only, resolv.conf DNS (Embedded / IoT)
 4. Package manager installation, activated by NetworkManager, CLI only, NetworkManager DNS (To get NM working before committing to a GUI)
-5. Package manager installation, runs as always-on systemd service unit, Tauri GUI, resolvectl DNS (A desktop that doesn't have NetworkManager)
-6. Package manager installation, runs as systemd service unit, activated by NetworkManager, Tauri GUI and NetworkManager interfaces, NetworkManager DNS (The "Make me one with everything" option)
+5. Package manager installation, runs as always-on systemd service unit, GUI, resolvectl DNS (A desktop that doesn't have NetworkManager)
+6. Package manager installation, runs as systemd service unit, activated by NetworkManager, GUI and NetworkManager interfaces, NetworkManager DNS (The "Make me one with everything" option)
 
 If we don't test a real package manager (e.g. apt, yum) we can consider
 a tarball artifact to be a "package" and untar it in CI to get the systemd and NetworkManager service files. `cargo-deb` does work well for Debian systems.
@@ -31,7 +31,7 @@ a tarball artifact to be a "package" and untar it in CI to get the systemd and N
 ### Interface
 
 1. CLI only
-2. Tauri GUI
+2. GUI
 3. NetworkManager plugin
 
 ### DNS control method

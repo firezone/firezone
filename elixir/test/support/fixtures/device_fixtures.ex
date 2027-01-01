@@ -35,14 +35,6 @@ defmodule Portal.DeviceFixtures do
     }
   end
 
-  def sync_device_ipv4(%Portal.Device{} = device, %Postgrex.INET{} = address) do
-    Portal.Repo.update!(Ecto.Changeset.change(device, ipv4: address))
-  end
-
-  def sync_device_ipv6(%Portal.Device{} = device, %Postgrex.INET{} = address) do
-    Portal.Repo.update!(Ecto.Changeset.change(device, ipv6: address))
-  end
-
   @doc """
   Returns the device row used by channel and API tests.
   """
@@ -180,10 +172,7 @@ defmodule Portal.DeviceFixtures do
         :error -> valid_ipv6_address_attrs().address
       end
 
-    device =
-      device
-      |> maybe_sync_device_ipv4(ipv4)
-      |> maybe_sync_device_ipv6(ipv6)
+    device = sync_device_addresses(device, ipv4: ipv4, ipv6: ipv6)
 
     # Every client has the actor it was created by in device_actors, as the
     # backfill left production.
@@ -247,7 +236,13 @@ defmodule Portal.DeviceFixtures do
     Portal.Repo.insert_all(
       Portal.DeviceActor,
       for device <- devices do
-        %{account_id: account.id, device_id: device.id, actor_id: actor.id, first_seen_at: now, last_seen_at: now}
+        %{
+          account_id: account.id,
+          device_id: device.id,
+          actor_id: actor.id,
+          first_seen_at: now,
+          last_seen_at: now
+        }
       end
     )
 
@@ -259,7 +254,9 @@ defmodule Portal.DeviceFixtures do
   """
   def record_last_seen(device, last_seen_at) do
     Portal.Repo.update_all(
-      from(da in Portal.DeviceActor, where: da.account_id == ^device.account_id and da.device_id == ^device.id),
+      from(da in Portal.DeviceActor,
+        where: da.account_id == ^device.account_id and da.device_id == ^device.id
+      ),
       set: [last_seen_at: last_seen_at]
     )
 
@@ -344,7 +341,8 @@ defmodule Portal.DeviceFixtures do
         :name,
         :firezone_id,
         :device_serial,
-        :device_uuid
+        :device_uuid,
+        :auto_upgrade_enabled
       ])
       |> Ecto.Changeset.put_change(:type, :gateway)
       |> Ecto.Changeset.put_change(:account_id, account.id)
@@ -372,10 +370,7 @@ defmodule Portal.DeviceFixtures do
         :error -> valid_ipv6_address_attrs().address
       end
 
-    gateway =
-      gateway
-      |> maybe_sync_device_ipv4(ipv4)
-      |> maybe_sync_device_ipv6(ipv6)
+    gateway = sync_device_addresses(gateway, ipv4: ipv4, ipv6: ipv6)
 
     # Always record a latest session (gateways always have sessions in
     # practice). Defaults to a legacy multi-owner site token; pass
@@ -436,7 +431,9 @@ defmodule Portal.DeviceFixtures do
     attrs = Enum.into(attrs, %{})
     certificate = Map.fetch!(attrs, :certificate)
     issuer_der = Map.fetch!(attrs, :issuer_der)
-    {:Certificate, tbs, _algorithm, _signature} = :public_key.der_decode(:Certificate, certificate)
+
+    {:Certificate, tbs, _algorithm, _signature} =
+      :public_key.der_decode(:Certificate, certificate)
 
     client =
       attrs
@@ -451,11 +448,13 @@ defmodule Portal.DeviceFixtures do
     end
   end
 
-  defp maybe_sync_device_ipv4(device, nil), do: device
-  defp maybe_sync_device_ipv4(device, ipv4), do: sync_device_ipv4(device, ipv4)
+  defp sync_device_addresses(device, addresses) do
+    addresses = Keyword.reject(addresses, fn {_field, address} -> is_nil(address) end)
 
-  defp maybe_sync_device_ipv6(device, nil), do: device
-  defp maybe_sync_device_ipv6(device, ipv6), do: sync_device_ipv6(device, ipv6)
+    device
+    |> Ecto.Changeset.change(addresses)
+    |> Portal.Repo.update!()
+  end
 
   defp extract_address(nil), do: nil
   defp extract_address(%Postgrex.INET{} = address), do: address

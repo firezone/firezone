@@ -46,8 +46,11 @@ defmodule Portal.Santa.APIClient do
       {:ok, %Req.Response{status: 200, body: body}} when is_map(body) ->
         if is_list(Map.get(body, "hosts", [])), do: :ok, else: {:error, {:invalid_response, body}}
 
-      {:ok, %Req.Response{} = response} -> {:error, response}
-      {:error, reason} -> {:error, reason}
+      {:ok, %Req.Response{} = response} ->
+        {:error, response}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

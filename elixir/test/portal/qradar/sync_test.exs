@@ -179,7 +179,11 @@ defmodule Portal.QRadar.SyncTest do
 
       assert {:ok, :scheduled} = perform_job(QRadar.Scheduler, %{})
 
-      assert_enqueued(worker: QRadar.Sync, args: %{account_id: sink.account_id, log_sink_id: sink.id})
+      assert_enqueued(
+        worker: QRadar.Sync,
+        args: %{account_id: sink.account_id, log_sink_id: sink.id}
+      )
+
       refute_enqueued(worker: QRadar.Sync, args: %{log_sink_id: disabled_sink.id})
       refute_enqueued(worker: QRadar.Sync, args: %{log_sink_id: feature_off_sink.id})
     end

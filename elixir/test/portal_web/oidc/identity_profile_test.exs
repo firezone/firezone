@@ -116,6 +116,7 @@ defmodule PortalWeb.OIDC.IdentityProfileTest do
       assert profile.email_verified == :unverified
 
       claims = Map.delete(@valid_claims, "email_verified")
+
       userinfo = %{
         "sub" => @valid_claims["sub"],
         "email" => @valid_claims["email"],

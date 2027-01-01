@@ -37,7 +37,9 @@ defmodule Portal.Google.Avatars do
       account_id
       |> Avatars.list_identities(directory_id)
       |> Enum.chunk_every(@chunk_size)
-      |> Enum.each(&Avatars.reconcile(&1, etags, fn identities -> fetch_photos(access_token, identities) end))
+      |> Enum.each(
+        &Avatars.reconcile(&1, etags, fn identities -> fetch_photos(access_token, identities) end)
+      )
     end
 
     :ok

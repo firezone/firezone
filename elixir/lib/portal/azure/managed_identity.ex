@@ -50,7 +50,9 @@ defmodule Portal.Azure.ManagedIdentity do
     token_cache = Keyword.get(config, :token_cache, @token_cache)
     client_id = client_id || config[:client_id]
 
-    case Portal.TokenCache.fetch(token_cache, {resource, client_id}, fn -> fetch_token(resource, client_id, config) end) do
+    case Portal.TokenCache.fetch(token_cache, {resource, client_id}, fn ->
+           fetch_token(resource, client_id, config)
+         end) do
       {:ok, token} -> token
       {:error, exception} -> raise exception
     end
@@ -61,11 +63,11 @@ defmodule Portal.Azure.ManagedIdentity do
       (config[:req_opts] || [])
       |> Keyword.put(:allow_private_ips, true)
       |> Keyword.put(:headers, [{"Metadata", "true"}])
-      |> Keyword.put(:params, [
+      |> Keyword.put(:params,
         "api-version": "2018-02-01",
         resource: resource,
         client_id: client_id
-      ])
+      )
 
     response =
       Req.get!(

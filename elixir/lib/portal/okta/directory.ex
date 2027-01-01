@@ -11,7 +11,8 @@ defmodule Portal.Okta.Directory do
           id: Ecto.UUID.t(),
           account_id: Ecto.UUID.t(),
           client_id: String.t(),
-          private_key_jwk: map(),
+          private_key_jwk: map() | nil,
+          key_id: String.t() | nil,
           kid: String.t(),
           okta_domain: String.t(),
           webhook_secret: String.t(),
@@ -38,6 +39,7 @@ defmodule Portal.Okta.Directory do
 
     field :client_id, :string
     field :private_key_jwk, :map, redact: true
+    field :key_id, :string
     field :kid, :string
     field :okta_domain, :string
     field :webhook_secret, :string, redact: true, read_after_writes: true
@@ -62,10 +64,10 @@ defmodule Portal.Okta.Directory do
       :name,
       :okta_domain,
       :client_id,
-      :private_key_jwk,
       :kid,
       :is_verified
     ])
+    |> validate_key()
     |> validate_length(:okta_domain, min: 1, max: 255)
     |> validate_fqdn(:okta_domain)
     |> validate_public_host(:okta_domain)
@@ -73,6 +75,7 @@ defmodule Portal.Okta.Directory do
     |> validate_number(:error_email_count, greater_than_or_equal_to: 0)
     |> assoc_constraint(:account)
     |> assoc_constraint(:directory)
+    |> check_constraint(:key_id, name: :key_id_or_private_key_jwk)
     |> unique_constraint(:okta_domain,
       name: :okta_directories_account_id_okta_domain_index,
       message: "An Okta directory for this Okta domain already exists."
@@ -81,5 +84,14 @@ defmodule Portal.Okta.Directory do
       name: :okta_directories_account_id_name_index,
       message: "An Okta directory with this name already exists."
     )
+  end
+
+  # The key is either in this database or in the vault, and the directory cannot sign without it.
+  defp validate_key(changeset) do
+    if is_nil(get_field(changeset, :private_key_jwk)) and is_nil(get_field(changeset, :key_id)) do
+      add_error(changeset, :private_key_jwk, "can't be blank")
+    else
+      changeset
+    end
   end
 end

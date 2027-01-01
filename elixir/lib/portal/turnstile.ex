@@ -5,8 +5,8 @@ defmodule Portal.Turnstile do
 
   https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
 
-  The check is skipped when no keys are configured, so development and self-hosted
-  deployments keep working. When keys are configured, anything other than a
+  The check is skipped when no keys are configured, so self-hosted deployments keep
+  working. When keys are configured, anything other than a
   successful verification rejects the submission, including Cloudflare being unreachable.
   """
 
@@ -22,8 +22,11 @@ defmodule Portal.Turnstile do
 
   defp key(name) do
     case config()[name] do
-      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: String.trim(value)
-      _other -> nil
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: nil, else: String.trim(value)
+
+      _other ->
+        nil
     end
   end
 

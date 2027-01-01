@@ -155,7 +155,9 @@ defmodule PortalAPI.Client.Views.ResourceTest do
         filters: []
       }
 
-      assert [%{type: :static_device_pool, devices: []}] = Resource.render_many([cacheable], nil, 2)
+      assert [%{type: :static_device_pool, devices: []}] =
+               Resource.render_many([cacheable], nil, 2)
+
       assert [%{type: :device_pool} = rendered] = Resource.render_many([cacheable], nil, 3)
       refute Map.has_key?(rendered, :devices)
     end

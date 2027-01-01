@@ -18,7 +18,11 @@ defmodule Portal.Sophos.APIClientTest do
       %{host: "api-eu01.central.sophos.com", request_path: "/endpoint/v1/endpoints"} = conn ->
         conn = Plug.Conn.fetch_query_params(conn)
         assert conn.query_params["pageSize"] == "1"
-        assert Plug.Conn.get_req_header(conn, "x-tenant-id") == ["57ca9a6b-885f-4e36-95ec-290548c26059"]
+
+        assert Plug.Conn.get_req_header(conn, "x-tenant-id") == [
+                 "57ca9a6b-885f-4e36-95ec-290548c26059"
+               ]
+
         Req.Test.json(conn, %{"items" => [], "pages" => %{"size" => 1}})
     end)
 
@@ -65,8 +69,11 @@ defmodule Portal.Sophos.APIClientTest do
 
   defp stub(routes) do
     Req.Test.stub(APIClient, fn
-      %{request_path: "/api/v2/oauth2/token"} = conn -> Req.Test.json(conn, %{"access_token" => "jwt"})
-      conn -> routes.(conn)
+      %{request_path: "/api/v2/oauth2/token"} = conn ->
+        Req.Test.json(conn, %{"access_token" => "jwt"})
+
+      conn ->
+        routes.(conn)
     end)
   end
 end

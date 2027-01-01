@@ -472,7 +472,12 @@ defmodule Portal.PolicyAuthorizationTest do
       pool: pool
     } do
       authorization =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: member)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: member
+        )
 
       Repo.delete!(member)
 
@@ -486,7 +491,12 @@ defmodule Portal.PolicyAuthorizationTest do
       pool: pool
     } do
       authorization =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: member)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: member
+        )
 
       Repo.delete!(initiator)
 
@@ -500,7 +510,12 @@ defmodule Portal.PolicyAuthorizationTest do
       pool: pool
     } do
       authorization =
-        policy_authorization_fixture(account: account, resource: pool, client: initiator, gateway: member)
+        policy_authorization_fixture(
+          account: account,
+          resource: pool,
+          client: initiator,
+          gateway: member
+        )
 
       Repo.delete!(pool)
 
@@ -510,7 +525,9 @@ defmodule Portal.PolicyAuthorizationTest do
     test "deleting the actor keeps their devices", %{owner: owner, member: member} do
       Repo.delete!(owner)
 
-      assert %Portal.Device{actor_id: nil} = Repo.get_by!(Portal.Device, account_id: member.account_id, id: member.id)
+      assert %Portal.Device{actor_id: nil} =
+               Repo.get_by!(Portal.Device, account_id: member.account_id, id: member.id)
+
       refute Repo.get_by(Portal.DeviceActor, account_id: member.account_id, device_id: member.id)
     end
 
