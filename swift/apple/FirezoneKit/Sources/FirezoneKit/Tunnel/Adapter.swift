@@ -119,6 +119,7 @@ actor Adapter {
   /// The account and actor the portal named in `init`, reported up to the app process.
   private var accountSlug: String?
   private var actorName: String?
+  private var sessionExpiresAt: Date?
 
   /// Resource notifications waiting for the UI process to poll them.
   private var pendingUnreachableResources: [PendingUnreachableResource]
@@ -323,6 +324,7 @@ actor Adapter {
         isLogStreamingActive: Log.isStreamingActive,
         accountSlug: self.accountSlug,
         actorName: self.actorName,
+        sessionExpiresAt: self.sessionExpiresAt,
         usesMachineToken: usesMachineToken,
         comparedTo: request.stateHash
       )
@@ -459,11 +461,12 @@ actor Adapter {
         }
       }
 
-    case .connectedToPortal(let accountSlug, let actorName):
+    case .connectedToPortal(let accountSlug, let actorName, let sessionExpiresAt):
       Log.log("Received ConnectedToPortal event")
 
       self.accountSlug = accountSlug
       self.actorName = actorName
+      self.sessionExpiresAt = sessionExpiresAt
       Telemetry.setUser(
         firezoneId: FirezoneId(uuid: deviceId).encoded(by: connlib),
         accountSlug: accountSlug

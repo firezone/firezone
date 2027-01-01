@@ -159,8 +159,9 @@ extension Connlib.Event {
         ipv6Routes: ipv6Routes.map { .init(address: $0.address, prefix: Int($0.prefix)) })
     case .resourcesUpdated(let resources):
       self = .resourcesUpdated(resources.map { .init($0) })
-    case .connectedToPortal(let accountSlug, let actorName):
-      self = .connectedToPortal(accountSlug: accountSlug, actorName: actorName)
+    case .connectedToPortal(let accountSlug, let actorName, let sessionExpiresAt):
+      self = .connectedToPortal(
+        accountSlug: accountSlug, actorName: actorName, sessionExpiresAt: sessionExpiresAt)
     case .allGatewaysOffline(let resourceId):
       self = .allGatewaysOffline(resourceId: resourceId)
     case .gatewayVersionMismatch(let resourceId):

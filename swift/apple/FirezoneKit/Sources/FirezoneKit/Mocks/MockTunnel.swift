@@ -32,6 +32,7 @@
     let clientCertificate: ClientCertificate
     /// The actor the portal would name on `init`; absent unless the scenario is connected.
     let actorName: String?
+    let sessionExpiresAt: Date?
     let resources: [Resource]
     let favorites: [String]
     let providerLogFolderSize: Int64
@@ -96,7 +97,10 @@
       guard let url else { fatalError("No mock scenario named '\(name)'") }
 
       do {
-        return try JSONDecoder().decode(MockScenario.self, from: Data(contentsOf: url))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        return try decoder.decode(MockScenario.self, from: Data(contentsOf: url))
       } catch {
         fatalError("Mock scenario '\(name)' did not load: \(error)")
       }
@@ -199,6 +203,7 @@
         status: scenario.vpnStatus.status,
         resources: scenario.resources,
         actorName: scenario.actorName,
+        sessionExpiresAt: scenario.sessionExpiresAt,
         providerLogFolderSize: scenario.providerLogFolderSize
       )
       let manager = MockTunnelProviderManager(session: session, configuration: configuration)

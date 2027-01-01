@@ -14,7 +14,7 @@ dns-types = { workspace = true }
 etc-hosts-dns-client = { workspace = true }
 flow-log-upload = { workspace = true }
 futures = { workspace = true }
-jiff = { workspace = true }
+jiff = { workspace = true, features = ["serde"] }
 logging = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics"] }
 otel-attributes = { workspace = true }

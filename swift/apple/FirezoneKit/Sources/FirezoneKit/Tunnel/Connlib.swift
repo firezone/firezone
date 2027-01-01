@@ -98,7 +98,7 @@ public enum Connlib {
       ipv4: String, ipv6: String, dns: [String], searchDomain: String?,
       ipv4Routes: [NetworkSettings.Cidr], ipv6Routes: [NetworkSettings.Cidr])
     case resourcesUpdated([Resource])
-    case connectedToPortal(accountSlug: String, actorName: String)
+    case connectedToPortal(accountSlug: String, actorName: String, sessionExpiresAt: Date)
     case allGatewaysOffline(resourceId: String)
     case gatewayVersionMismatch(resourceId: String)
     case disconnected(userMessage: String, logMessage: String, requiresSignIn: Bool)
