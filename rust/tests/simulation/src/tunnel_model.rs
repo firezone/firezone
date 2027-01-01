@@ -38,6 +38,8 @@ pub struct TunnelModel {
     pub(crate) clients: BTreeMap<ClientId, Host<ModelClient>>,
     pub(crate) gateways: BTreeMap<GatewayId, Host<ModelGateway>>,
     pub(crate) relays: BTreeMap<RelayId, Host<u64>>,
+    /// How long the portal's reports of forwarded candidates' IPs take to reach the relays.
+    pub(crate) known_peer_report_delay: Duration,
     /// Relays that answer new allocations with `508 Insufficient Capacity`.
     pub(crate) exhausted_relays: BTreeSet<RelayId>,
     /// Relays that accept allocations again while nodes may still ignore them, and since when.
@@ -77,6 +79,7 @@ impl TunnelModel {
         clients: BTreeMap<ClientId, Host<ModelClient>>,
         gateways: BTreeMap<GatewayId, Host<ModelGateway>>,
         relays: BTreeMap<RelayId, Host<u64>>,
+        known_peer_report_delay: Duration,
         global_dns_records: DnsRecords,
         domain_tree: Vec<DomainName>,
         tcp_services: BTreeMap<DomainName, BTreeSet<u16>>,
@@ -86,6 +89,7 @@ impl TunnelModel {
             clients,
             gateways,
             relays,
+            known_peer_report_delay,
             exhausted_relays: Default::default(),
             recovering_relays: Default::default(),
             node_may_lack_relays: false,

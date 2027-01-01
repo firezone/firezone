@@ -426,6 +426,7 @@ enum IngressMessages {
     Init(Init),
     AccountAdded(Account),
     AccountRemoved(Account),
+    CandidateIps(CandidateIps),
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -468,6 +469,12 @@ impl Account {
     }
 }
 
+#[derive(serde::Deserialize, Debug)]
+struct CandidateIps {
+    account_id: AccountId,
+    ips: Vec<IpAddr>,
+}
+
 fn make_rng(seed: Option<u64>) -> StdRng {
     let Some(seed) = seed else {
         return StdRng::from_seed(rand::random());
@@ -487,6 +494,8 @@ struct Eventloop<R> {
 
     server: Server<R>,
     event_rx: mpsc::Receiver<Result<IngressMessages, portal_socket::Error>>,
+    is_connected: Arc<AtomicBool>,
+    enforce_known_peers: bool,
     clock: Clock,
 
     ebpf: Option<ebpf::Program>,
@@ -543,11 +552,17 @@ where
         }
 
         let (event_tx, event_rx) = mpsc::channel(128);
-        tokio::spawn(portal_socket_event_loop(portal, event_tx, is_connected));
+        tokio::spawn(portal_socket_event_loop(
+            portal,
+            event_tx,
+            is_connected.clone(),
+        ));
 
         Ok(Self {
             server,
             event_rx,
+            is_connected,
+            enforce_known_peers: false,
             clock: Clock::new(),
             stats_log_interval: tokio::time::interval(STATS_LOG_INTERVAL),
             last_num_bytes_relayed: 0,
@@ -562,11 +577,31 @@ where
         })
     }
 
+    /// Peers are only treated as unknown while the portal connection can report known ones.
+    fn sync_known_peer_enforcement(&mut self) {
+        let connected = self.is_connected.load(Ordering::Relaxed);
+
+        if connected == self.enforce_known_peers {
+            return;
+        }
+
+        if connected {
+            tracing::info!("Portal connected, deferring channel bindings to unknown peers");
+        } else {
+            tracing::warn!("Portal disconnected, binding channels to unknown peers");
+        }
+
+        self.server.set_enforce_known_peers(connected);
+        self.enforce_known_peers = connected;
+    }
+
     fn poll(&mut self, cx: &mut std::task::Context<'_>) -> Poll<Result<()>> {
         let mut budget = Budget::new(cx.waker(), MAX_EVENTLOOP_ITERS, "relay");
 
         while let Some(mut tick) = budget.next() {
             ready!(self.sockets.flush(cx))?;
+
+            self.sync_known_peer_enforcement();
 
             // Priority 1: Execute the pending commands of the server.
             if let Some(next_command) = self.server.next_command() {
@@ -770,6 +805,15 @@ where
                 Poll::Ready(Some(Ok(IngressMessages::AccountRemoved(account)))) => {
                     tracing::info!(account_id = %account.account_id, "Removed account from TURN allow list");
                     self.server.remove_account(&account.account_id);
+                    tick.want_continue();
+                }
+                Poll::Ready(Some(Ok(IngressMessages::CandidateIps(candidates)))) => {
+                    tracing::debug!(account_id = %candidates.account_id, num_ips = candidates.ips.len(), "Received candidate IPs");
+                    self.server.add_known_peers(
+                        candidates.account_id,
+                        candidates.ips,
+                        self.clock.now(),
+                    );
                     tick.want_continue();
                 }
                 Poll::Ready(Some(Err(e))) => {
