@@ -58,13 +58,14 @@ defmodule PortalWeb.Actors do
     {:ok, socket}
   end
 
-  # Adding a token, adding the actor to a group, or making the actor an admin,
-  # needs a recent sign-in.
+  # Adding a token, adding the actor to a group, making the actor an admin, or
+  # changing how the actor can sign in, needs a recent sign-in.
   defp grants_access?(event, params, socket)
        when event in ["create_user", "create_service_account", "save", "confirm_email_change"] do
     Map.get(params, "token_expiration") not in [nil, ""] or
       socket.assigns.actor_group_membership.pending_group_additions != [] or
-      makes_admin?(event, params, socket)
+      makes_admin?(event, params, socket) or
+      widens_sign_in?(event, params, socket)
   end
 
   defp grants_access?(event, _params, _socket),
@@ -86,6 +87,19 @@ defmodule PortalWeb.Actors do
   end
 
   defp makes_admin?(_event, _params, _socket), do: false
+
+  # A change waiting for confirmation is always an email change.
+  defp widens_sign_in?("confirm_email_change", _params, socket),
+    do: not is_nil(socket.assigns.actor_form.pending_email_change)
+
+  defp widens_sign_in?(
+         "save",
+         %{"actor" => attrs},
+         %{assigns: %{selected_actor: %Actor{} = actor}}
+       ),
+       do: actor |> changeset(attrs) |> Actor.sign_in_widened?()
+
+  defp widens_sign_in?(_event, _params, _socket), do: false
 
   # New Person Panel — skip type selection, go straight to user form
   def handle_params(params, uri, %{assigns: %{live_action: :new}} = socket) do
@@ -377,8 +391,14 @@ defmodule PortalWeb.Actors do
         &(&1.id == group_id)
       )
 
+    synced? =
+      Enum.any?(
+        socket.assigns.actor_related.groups,
+        &(&1.group.id == group_id and not is_nil(&1.group.idp_id))
+      )
+
     removals =
-      if group_id in socket.assigns.actor_group_membership.pending_group_removals do
+      if synced? or group_id in socket.assigns.actor_group_membership.pending_group_removals do
         socket.assigns.actor_group_membership.pending_group_removals
       else
         socket.assigns.actor_group_membership.pending_group_removals ++ [group_id]
@@ -1901,7 +1921,7 @@ defmodule PortalWeb.Actors do
     def search_groups_for_actor(search_term, actor_id, subject) do
       query =
         from(g in Portal.Group, as: :groups)
-        |> where([groups: g], g.type == :static)
+        |> where([groups: g], g.type == :static and is_nil(g.idp_id))
         |> where([groups: g], ilike(g.name, ^"%#{search_term}%"))
         |> limit(10)
 

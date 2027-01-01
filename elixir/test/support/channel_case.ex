@@ -1,6 +1,9 @@
 defmodule PortalAPI.ChannelCase do
   use ExUnit.CaseTemplate
   use Portal.CaseTemplate
+  import Phoenix.ChannelTest
+
+  @endpoint PortalAPI.Endpoint
 
   @presences [
     Portal.Presence
@@ -8,6 +11,8 @@ defmodule PortalAPI.ChannelCase do
 
   using do
     quote do
+      @compile Portal.CaseTemplate.compile_options()
+
       # Import conveniences for testing with channels
       import Phoenix.ChannelTest
       import PortalAPI.ChannelCase
@@ -123,6 +128,86 @@ defmodule PortalAPI.ChannelCase do
     end
 
     after_query(source, id, fn -> :trace.process(session, self(), true, [:call]) end)
+  end
+
+  @doc """
+  Starts the named queues under names of this test only, so that tests that
+  flush or stop them can run at the same time.
+  """
+  def start_isolated_queues!(queues) do
+    for queue <- queues do
+      isolate_queue_name(queue)
+
+      start_supervised!(
+        {Portal.Queue,
+         Keyword.merge(queue_opts(queue), callers: [self()], flush_on_terminate: false)}
+      )
+    end
+  end
+
+  @doc "Gives the named queue a name of this test only, without starting it."
+  def isolate_queue_name(queue) do
+    Portal.Config.put_env_override(queue,
+      name: {:via, Registry, {Portal.Test.QueueRegistry, {self(), queue}}}
+    )
+  end
+
+  defp queue_opts(:client_session_queue),
+    do: PortalAPI.Client.Socket.client_session_queue_opts()
+
+  defp queue_opts(:gateway_session_queue),
+    do: PortalAPI.Gateway.Socket.gateway_session_queue_opts()
+
+  defp queue_opts(:policy_authorization_queue),
+    do: PortalAPI.Client.Protocol.policy_authorization_queue_opts()
+
+  @doc "Joins the client channel of a legacy Client and waits for its init."
+  def join_client(client, subject) do
+    client = %{
+      client
+      | token_id: subject.credential.id,
+        public_key: Portal.DeviceFixtures.generate_public_key(),
+        last_seen_user_agent: subject.context.user_agent,
+        last_seen_version: "1.5.16",
+        last_seen_at: DateTime.utc_now()
+    }
+
+    {:ok, _reply, socket} =
+      PortalAPI.Client.V3.Socket
+      |> socket("client:#{client.id}", %{
+        client: client,
+        session_ref: make_ref(),
+        subject: subject,
+        client_version: "1.5.16",
+        trust_anchor_certificate_ids: []
+      })
+      |> subscribe_and_join(PortalAPI.Client.V3.Channel, "client")
+
+    assert_push "init", _
+    socket
+  end
+
+  @doc "Makes the channel check its relays now and waits until it has."
+  def check_relay_presence(pid) do
+    ref = make_ref()
+
+    :sys.replace_state(pid, fn state ->
+      %{state | assigns: Map.put(state.assigns, :relay_presence_ref, ref)}
+    end)
+
+    send(pid, {:check_relay_presence, ref})
+    :sys.get_state(pid)
+  end
+
+  @doc "Runs `fun` while the process `pid` handles no messages."
+  def while_suspended(pid, fun) do
+    :sys.suspend(pid)
+
+    try do
+      fun.()
+    after
+      :sys.resume(pid)
+    end
   end
 
   setup tags do

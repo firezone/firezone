@@ -8,6 +8,8 @@ defmodule PortalWeb.ConnCase do
 
   using do
     quote do
+      @compile Portal.CaseTemplate.compile_options()
+
       # The default endpoint for testing
       @endpoint PortalWeb.Endpoint
 

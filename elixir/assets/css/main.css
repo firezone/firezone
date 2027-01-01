@@ -138,6 +138,56 @@ html {
   background-size: 24px 24px;
 }
 
+/* ----------------------------------------------------------------------------
+ * Access map: the AccessMap hook adds .tracing to the SVG and .lit to the boxes
+ * and curves on the traced path.
+ * ------------------------------------------------------------------------- */
+.dot-grid-map {
+  background-image: radial-gradient(
+    circle,
+    var(--border-strong) 1px,
+    transparent 1px
+  );
+  background-size: 18px 18px;
+}
+
+.access-map.tracing .access-map-node:not(.lit),
+.access-map.tracing .access-map-edge:not(.lit) {
+  opacity: 0.18;
+}
+
+.access-map .access-map-edge.lit {
+  stroke: var(--brand);
+  stroke-width: 1.75;
+}
+
+.access-map .access-map-node.lit .access-map-box {
+  stroke: var(--brand);
+}
+
+/* While a box is selected, hovering another only outlines it, and brings a
+   dimmed one up enough to read. */
+.access-map .access-map-node:hover .access-map-box {
+  stroke-width: 2;
+}
+
+.access-map.tracing .access-map-node:not(.lit):hover {
+  opacity: 0.6;
+}
+
+.access-map .access-map-node:focus {
+  outline: none;
+}
+
+.access-map .access-map-node:focus-visible .access-map-box {
+  stroke: var(--control-focus);
+  stroke-width: 2;
+}
+
+.access-map-wrap[data-drawer-open="true"] .access-map-zoom {
+  right: 352px;
+}
+
 .auth-showcase {
   background:
     radial-gradient(

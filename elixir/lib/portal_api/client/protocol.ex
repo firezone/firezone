@@ -5,6 +5,7 @@ defmodule PortalAPI.Client.Protocol do
   """
   import PortalAPI.Protocol.Socket, only: [assign: 2, assign: 3, push: 3]
   alias Portal.Authentication.Credential
+  alias Portal.Resource.DeviceMembershipCriteria
   alias PortalAPI.Client.Views
   alias PortalAPI.MetricsConfig
   alias PortalAPI.Protocol.Authorizations
@@ -62,6 +63,9 @@ defmodule PortalAPI.Client.Protocol do
   @device_domain_browse_limit 4_096
 
   @max_ice_candidate_gateways 64
+
+  # A request names resources most preferred first, so the ones past this limit are ignored.
+  @max_requested_resources 1_024
 
   @client_device_ref_salt "client_device_authorization_ref"
   @client_device_ref_max_age_seconds 60
@@ -558,33 +562,42 @@ defmodule PortalAPI.Client.Protocol do
   # A pool grant also lapses when its receiver has left the pool, as when its user leaves the
   # pool's group. Pools that hold each asker's own devices are left to the device's users.
   defp departed_pool_receivers(attrs_list, current) do
-    attrs_list
-    |> Enum.flat_map(&shared_pool_grant(&1, Map.get(current, &1.id)))
-    |> Enum.group_by(fn {pool, _attrs} -> pool end, fn {_pool, attrs} -> attrs end)
-    |> Enum.flat_map(fn {{account_id, criteria}, pool_attrs} ->
-      members =
-        Database.pool_members(
-          account_id,
-          criteria,
-          Enum.map(pool_attrs, & &1.receiving_device_id)
+    pool_grants =
+      for attrs <- attrs_list,
+          %{resource_type: :device_pool, criteria: criteria} <- [Map.get(current, attrs.id)],
+          do: {attrs, criteria}
+
+    group_devices =
+      DeviceMembershipCriteria.group_devices(
+        for {attrs, criteria} <- pool_grants,
+            {:ok, group_id} <- [DeviceMembershipCriteria.group_id(criteria)],
+            do: {attrs.account_id, group_id, attrs.receiving_device_id}
+      )
+
+    for {attrs, criteria} <- pool_grants,
+        departed_receiver?(attrs, criteria, group_devices),
+        into: MapSet.new(),
+        do: attrs.id
+  end
+
+  defp departed_receiver?(attrs, criteria, group_devices) do
+    case DeviceMembershipCriteria.kind(criteria) do
+      :actor_group ->
+        {:ok, group_id} = DeviceMembershipCriteria.group_id(criteria)
+
+        not MapSet.member?(
+          group_devices,
+          {attrs.account_id, group_id, attrs.receiving_device_id}
         )
 
-      for attrs <- pool_attrs,
-          not MapSet.member?(members, attrs.receiving_device_id),
-          do: attrs.id
-    end)
-    |> MapSet.new()
-  end
+      :listed ->
+        {:ok, device_ids} = DeviceMembershipCriteria.device_ids(criteria)
+        attrs.receiving_device_id not in device_ids
 
-  defp shared_pool_grant(attrs, %{resource_type: :device_pool, criteria: criteria}) do
-    if Portal.Resource.DeviceMembershipCriteria.per_actor?(criteria) do
-      []
-    else
-      [{{attrs.account_id, criteria}, attrs}]
+      kind when kind in [:own_devices, :all_devices] ->
+        false
     end
   end
-
-  defp shared_pool_grant(_attrs, _inputs), do: []
 
   defp same_time?(%DateTime{} = left, %DateTime{} = right),
     do: DateTime.compare(left, right) == :eq
@@ -1173,17 +1186,6 @@ defmodule PortalAPI.Client.Protocol do
     end
   end
 
-  defp fetch_connectable_device_pool(cache, resource_id) do
-    rid_bytes = Ecto.UUID.dump!(resource_id)
-
-    case Enum.find(cache.connectable_resources, &(&1.id == rid_bytes)) do
-      %Cache.Cacheable.Resource{type: :device_pool} = pool -> {:ok, pool}
-      _ -> {:error, :not_found}
-    end
-  rescue
-    ArgumentError -> {:error, :not_found}
-  end
-
   # Only a pool that names its members reaches the v2 protocol, and the cache holds those
   # members, so the address is answered without a query.
   defp authorize_pool_target(%Cache.Cacheable.Resource{id: rid_bytes}, cache, target) do
@@ -1432,14 +1434,16 @@ defmodule PortalAPI.Client.Protocol do
   end
 
   defp parse_resource_ids(resource_ids) do
-    Enum.reduce_while(resource_ids, {:ok, []}, fn resource_id, {:ok, acc} ->
+    resource_ids
+    |> Enum.take(@max_requested_resources)
+    |> Enum.reduce_while({:ok, []}, fn resource_id, {:ok, acc} ->
       case Ecto.UUID.cast(resource_id) do
         {:ok, resource_id} -> {:cont, {:ok, [resource_id | acc]}}
         :error -> {:halt, :error}
       end
     end)
     |> case do
-      {:ok, resource_ids} -> {:ok, Enum.reverse(resource_ids)}
+      {:ok, resource_ids} -> {:ok, resource_ids |> Enum.reverse() |> Enum.uniq()}
       :error -> :error
     end
   end
@@ -1562,14 +1566,25 @@ defmodule PortalAPI.Client.Protocol do
   # Walks the pools connlib named, in its order, and grants the first the client may use
   # that holds the target.
   defp pick_device_pool(resource_ids, target, socket) do
-    Enum.find_value(resource_ids, {:error, :forbidden}, fn resource_id ->
-      with {:ok, pool} <- fetch_connectable_device_pool(socket.assigns.cache, resource_id),
-           true <-
-             Portal.Resource.DeviceMembershipCriteria.member?(
-               pool.device_membership_criteria,
-               target,
-               socket.assigns.subject
-             ),
+    pools =
+      for %Cache.Cacheable.Resource{type: :device_pool, id: id} = pool <-
+            socket.assigns.cache.connectable_resources,
+          into: %{},
+          do: {Ecto.UUID.load!(id), pool}
+
+    requested =
+      for resource_id <- resource_ids,
+          {:ok, pool} <- [Map.fetch(pools, resource_id)],
+          do: {resource_id, pool.device_membership_criteria}
+
+    holding =
+      requested
+      |> Enum.map(fn {_resource_id, criteria} -> criteria end)
+      |> DeviceMembershipCriteria.holding(target, socket.assigns.subject)
+      |> MapSet.new()
+
+    Enum.find_value(requested, {:error, :forbidden}, fn {resource_id, criteria} ->
+      with true <- MapSet.member?(holding, criteria),
            {:ok, _resource, _membership_id, _policy_id, _expires_at} = authorized <-
              Cache.Client.authorize_resource(
                socket.assigns.cache,
@@ -2908,22 +2923,25 @@ defmodule PortalAPI.Client.Protocol do
   defp register(socket) do
     case Session.monitor_pg_scope(socket) do
       {:joined, socket, previous_pid} ->
-        :ok = register_device(socket)
         :ok = PG.join(socket.assigns.subject.credential.id)
         :ok = join_certificate(socket)
 
-        # The account CDC subscription and the certificate group are already
-        # joined. Checking current state after that closes the connect race: an
-        # earlier change is seen here, while a later one is delivered.
-        cond do
-          not trust_anchor_kept?(socket) ->
+        # The account CDC subscription and the token and certificate groups are already joined.
+        # Checking current state after that closes the connect race: an earlier change is seen
+        # here, while a later one is delivered.
+        case credential_state(socket) do
+          nil ->
+            handle_info(:disconnect, socket)
+
+          %{trust_anchor_kept?: false} ->
             Session.close_transport(socket)
 
-          certificate_revoked?(socket) ->
+          %{certificate_revoked?: true} ->
             %{issuer: issuer, serial: serial} = socket.assigns.attestation
             handle_info({:certificate_revoked, issuer, serial}, socket)
 
-          true ->
+          %{trust_anchor_kept?: true, certificate_revoked?: false} ->
+            :ok = register_device(socket)
             register_session(socket, previous_pid)
         end
 
@@ -2978,11 +2996,6 @@ defmodule PortalAPI.Client.Protocol do
 
   defp certificate_session?(socket), do: not is_nil(socket.assigns[:attestation])
 
-  defp trust_anchor_kept?(%{assigns: %{trust_anchor_certificate_ids: [_ | _] = ids}} = socket),
-    do: Database.trust_anchor_certificate_exists?(socket.assigns.client.account_id, ids)
-
-  defp trust_anchor_kept?(_socket), do: true
-
   # Only enqueue + arm on the first successful registration; re-registrations
   # after a PG scope crash share the same channel and session row.
   defp register_session(socket, nil) do
@@ -3002,28 +3015,16 @@ defmodule PortalAPI.Client.Protocol do
     {:noreply, Durability.arm_session(socket)}
   end
 
-  # A token deletion sent while the scope was down missed its PG delivery.
-  defp register_session(socket, _current_pid) do
-    if client_token_kept?(socket) do
-      {:noreply, socket}
-    else
-      handle_info(:disconnect, socket)
-    end
+  defp register_session(socket, _current_pid), do: {:noreply, socket}
+
+  defp credential_state(socket) do
+    Database.credential_state(
+      socket.assigns.client.account_id,
+      socket.assigns.subject.credential.id,
+      socket.assigns[:trust_anchor_certificate_ids] || [],
+      socket.assigns[:attestation]
+    )
   end
-
-  defp client_token_kept?(
-         %{assigns: %{subject: %{credential: %Credential.ClientToken{id: id}}}} = socket
-       ),
-       do: Database.client_token_exists?(socket.assigns.client.account_id, id)
-
-  defp client_token_kept?(_socket), do: true
-
-  defp certificate_revoked?(
-         %{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket
-       ),
-       do: Database.certificate_revoked?(socket.assigns.client.account_id, issuer, serial)
-
-  defp certificate_revoked?(_socket), do: false
 
   defp join_certificate(%{assigns: %{attestation: %{issuer: issuer, serial: serial}}} = socket),
     do: PG.join(PG.certificate_key(socket.assigns.client.account_id, issuer, serial))
@@ -3334,7 +3335,6 @@ defmodule PortalAPI.Client.Protocol do
 
   defmodule Database do
     import Ecto.Query, only: [from: 2, dynamic: 1, dynamic: 2]
-    alias Portal.Resource.DeviceMembershipCriteria
 
     def fetch_device_with_actor_and_account(%Device{} = client) do
       from(device in Device,
@@ -3349,15 +3349,6 @@ defmodule PortalAPI.Client.Protocol do
       )
       |> Portal.Safe.unscoped()
       |> Portal.Safe.one()
-    end
-
-    def trust_anchor_certificate_exists?(account_id, ids) do
-      from(c in Portal.TrustAnchorCertificate,
-        where: c.account_id == ^account_id,
-        where: c.id in ^ids
-      )
-      |> Portal.Safe.unscoped()
-      |> Portal.Safe.exists?()
     end
 
     # Nothing else clears these when a channel stops, so a cut session would
@@ -3407,18 +3398,6 @@ defmodule PortalAPI.Client.Protocol do
       |> Map.new()
     end
 
-    def pool_members(account_id, criteria, device_ids) do
-      from(d in Device,
-        as: :devices,
-        where: d.account_id == ^account_id and d.id in ^device_ids,
-        select: d.id
-      )
-      |> DeviceMembershipCriteria.where_members(criteria, :all)
-      |> Portal.Safe.unscoped()
-      |> Portal.Safe.all()
-      |> MapSet.new()
-    end
-
     def delete_policy_authorizations_by_id([]), do: :ok
 
     def delete_policy_authorizations_by_id(attrs_list) do
@@ -3446,31 +3425,52 @@ defmodule PortalAPI.Client.Protocol do
       |> Portal.Safe.delete_all()
     end
 
-    def client_token_exists?(account_id, id) do
-      from(t in Portal.DeviceToken, where: t.account_id == ^account_id, where: t.id == ^id)
+    # Returns nil when the token no longer exists.
+    def credential_state(account_id, token_id, trust_anchor_certificate_ids, attestation) do
+      from(t in Portal.DeviceToken,
+        where: t.account_id == ^account_id,
+        where: t.id == ^token_id,
+        select:
+          ^%{
+            trust_anchor_kept?: trust_anchor_kept(account_id, trust_anchor_certificate_ids),
+            certificate_revoked?: certificate_revoked(account_id, attestation)
+          }
+      )
       |> Portal.Safe.unscoped()
-      |> Portal.Safe.exists?()
+      |> Portal.Safe.one()
     end
 
-    def certificate_revoked?(account_id, issuer, serial) do
-      crl_revoked? =
+    defp trust_anchor_kept(_account_id, []), do: dynamic(true)
+
+    defp trust_anchor_kept(account_id, ids) do
+      certificates =
+        from(c in Portal.TrustAnchorCertificate,
+          where: c.account_id == ^account_id,
+          where: c.id in ^ids
+        )
+
+      dynamic(exists(certificates))
+    end
+
+    defp certificate_revoked(_account_id, nil), do: dynamic(false)
+
+    defp certificate_revoked(account_id, %{issuer: issuer, serial: serial}) do
+      crl_revocations =
         from(r in Portal.CrlRevocation,
           where: r.account_id == ^account_id,
           where: r.issuer == ^issuer,
           where: r.serial == ^serial
         )
-        |> Portal.Safe.unscoped()
-        |> Portal.Safe.exists?()
 
-      crl_revoked? or
+      ocsp_revocations =
         from(s in Portal.OcspStatus,
           where: s.account_id == ^account_id,
           where: s.issuer == ^issuer,
           where: s.serial == ^serial,
           where: s.status == "revoked"
         )
-        |> Portal.Safe.unscoped()
-        |> Portal.Safe.exists?()
+
+      dynamic(exists(crl_revocations) or exists(ocsp_revocations))
     end
 
     @doc """

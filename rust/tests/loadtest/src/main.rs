@@ -6,7 +6,7 @@
 
 //! Load testing CLI for Firezone VPN.
 //!
-//! Supports HTTP, TCP, and WebSocket load testing.
+//! Supports HTTP, TCP, WebSocket, DNS and TURN load testing.
 //!
 //! # Usage
 //!
@@ -42,6 +42,7 @@
 
 mod cli;
 mod config;
+mod dns;
 mod echo_payload;
 mod http;
 mod portal;
@@ -50,7 +51,7 @@ mod turn;
 mod util;
 mod websocket;
 
-use crate::config::{HttpConfig, TcpConfig, TestType, TurnConfig, WebsocketConfig};
+use crate::config::{DnsConfig, HttpConfig, TcpConfig, TestType, TurnConfig, WebsocketConfig};
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
 use config::LoadTestConfig;
@@ -104,6 +105,8 @@ enum Commands {
     Tcp(tcp::Args),
     /// WebSocket connection load testing
     Websocket(websocket::Args),
+    /// DNS lookup testing
+    Dns(dns::Args),
     /// TURN relay load testing
     Turn(turn::Args),
 }
@@ -163,6 +166,13 @@ async fn try_main() -> Result<()> {
                 .map(|s| selector.resolve_websocket(s));
             websocket::run_with_args(args, base, seed).await?;
         }
+        Some(Commands::Dns(args)) => {
+            let base = config
+                .as_ref()
+                .and_then(|c| c.dns.as_ref())
+                .map(|s| selector.resolve_dns(s));
+            dns::run_with_args(args, base, seed).await?;
+        }
         Some(Commands::Turn(args)) => {
             let base = config
                 .as_ref()
@@ -213,7 +223,7 @@ async fn run_random(
     let enabled_types = config.enabled_types();
     anyhow::ensure!(
         !enabled_types.is_empty(),
-        "No test sections configured; add at least one of [http], [tcp], [websocket] or [turn]"
+        "No test sections configured; add at least one of [http], [tcp], [websocket], [dns] or [turn]"
     );
 
     tracing::info!(seed, ?enabled_types, "Selecting random test");
@@ -222,6 +232,7 @@ async fn run_random(
         AnyTestConfig::Http(http) => http::run_with_config(http, seed).await,
         AnyTestConfig::Tcp(tcp) => tcp::run_with_config(tcp, seed).await,
         AnyTestConfig::Websocket(ws) => websocket::run_with_config(ws, seed).await,
+        AnyTestConfig::Dns(dns) => dns::run_with_config(dns, seed).await,
         AnyTestConfig::Turn(turn) => turn::run_with_config(turn, seed).await,
     }
 }
@@ -271,6 +282,7 @@ enum AnyTestConfig {
     Http(http::TestConfig),
     Tcp(tcp::TestConfig),
     Websocket(websocket::TestConfig),
+    Dns(dns::TestConfig),
     Turn(turn::TestConfig),
 }
 
@@ -310,6 +322,9 @@ impl TestSelector {
                         .as_ref()
                         .expect("websocket section is present"),
                 ),
+            ),
+            TestType::Dns => AnyTestConfig::Dns(
+                self.resolve_dns(config.dns.as_ref().expect("dns section is present")),
             ),
             TestType::Turn => AnyTestConfig::Turn(resolve_turn(
                 config.turn.as_ref().expect("turn section is present"),
@@ -377,6 +392,15 @@ impl TestSelector {
             concurrent,
             hold_duration: duration,
             max_echo_interval: Duration::from_secs(config.max_echo_interval_secs),
+        }
+    }
+
+    fn resolve_dns(&mut self, config: &DnsConfig) -> dns::TestConfig {
+        dns::TestConfig {
+            domains: config.domains.clone(),
+            concurrent: self.rng.random_range(config.concurrent) as usize,
+            duration: Duration::from_secs(self.rng.random_range(config.duration_secs)),
+            interval: Duration::from_secs(self.rng.random_range(config.interval_secs)),
         }
     }
 }

@@ -219,14 +219,17 @@ defmodule Portal.OAuthTest do
       Portal.Config.put_env_override(
         :portal,
         ClientMetadata,
-        Keyword.put(config, :req_opts, adapter: adapter, retry: false)
+        Keyword.merge(config,
+          icon_timeout: 300,
+          req_opts: [adapter: adapter, retry: false]
+        )
       )
 
       started = System.monotonic_time(:millisecond)
 
       assert {:ok, client} = ClientMetadata.fetch(client_id)
       assert client.logo_data == nil
-      assert System.monotonic_time(:millisecond) - started < 8_000
+      assert System.monotonic_time(:millisecond) - started < 4_000
     end
 
     test "rejects a redirect uri the metadata does not list", %{client: client} do

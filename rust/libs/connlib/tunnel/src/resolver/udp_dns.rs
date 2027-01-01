@@ -28,6 +28,7 @@ pub async fn send(
 
     let udp_socket = factory.bind(bind_addr)?;
 
+    let original_id = query.id();
     let query = query.with_random_id();
 
     let socket = udp_socket.connect(server).await?;
@@ -46,7 +47,7 @@ pub async fn send(
 
     tracing::trace!(target: "wire::dns::recursive::res", %server, transport = %dns::Transport::Udp, "{qtype} {domain} => {}", response.response_code());
 
-    Ok(response)
+    Ok(response.with_id(original_id))
 }
 
 #[cfg(test)]
@@ -54,6 +55,33 @@ mod tests {
     use dns_types::{DomainName, Query, RecordType, ResponseBuilder, ResponseCode};
 
     use super::*;
+
+    #[tokio::test]
+    async fn returns_response_with_original_id() {
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let server_addr = server.local_addr().unwrap();
+        let query = Query::new(
+            DomainName::vec_from_str("example.com").unwrap(),
+            RecordType::SRV,
+        );
+        let original_id = query.id();
+
+        let send = tokio::spawn(send(Arc::new(socket_factory::udp), server_addr, query));
+
+        let mut buf = [0u8; 1500];
+        let (len, client) = server.recv_from(&mut buf).await.unwrap();
+        let upstream_query = Query::parse(&buf[..len]).unwrap();
+        let answer = ResponseBuilder::for_query(&upstream_query, ResponseCode::NXDOMAIN).build();
+        server
+            .send_to(
+                &answer.into_udp_bytes(upstream_query.max_udp_response_len()),
+                client,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(send.await.unwrap().unwrap().id(), original_id);
+    }
 
     #[tokio::test]
     async fn ignores_response_with_other_id() {

@@ -1292,11 +1292,24 @@ defmodule Portal.Safe do
   end
 
   defp sensitive_notifications(:update, Portal.Actor, %Ecto.Changeset{} = changeset) do
-    if admin_type?(Ecto.Changeset.get_change(changeset, :type)), do: [:admins], else: []
+    cond do
+      admin_type?(Ecto.Changeset.get_change(changeset, :type)) -> [:admins]
+      not Portal.Actor.sign_in_widened?(changeset) -> []
+      admin_type?(changeset.data.type) -> [:admin_sign_in]
+      true -> [:user_sign_in]
+    end
   end
 
+  # A bulk update does not say which actors it touches, so they count as admins.
   defp sensitive_notifications(:update_all, Portal.Actor, updates) do
-    if admin_type?(updates |> set_values() |> Keyword.get(:type)), do: [:admins], else: []
+    set = set_values(updates)
+
+    cond do
+      admin_type?(Keyword.get(set, :type)) -> [:admins]
+      Keyword.has_key?(set, :email) -> [:admin_sign_in]
+      Keyword.get(set, :allow_email_otp_sign_in, false) != false -> [:admin_sign_in]
+      true -> []
+    end
   end
 
   defp sensitive_notifications(_action, _schema, _write), do: []

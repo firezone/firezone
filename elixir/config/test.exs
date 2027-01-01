@@ -26,7 +26,7 @@ config :portal, Portal.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   # Support parallel test cases while leaving room for the other pools and
   # replication connections under PostgreSQL's default connection limit.
-  pool_size: min(System.schedulers_online() * 2, 12),
+  pool_size: min(System.schedulers_online() * 2, 24),
   queue_target: 1000
 
 for repo <- [

@@ -2,10 +2,13 @@ defmodule Portal.Crypto.JWKTest do
   use ExUnit.Case, async: true
   alias Portal.Crypto.JWK
 
-  describe "generate_jwk_and_jwks/0" do
-    test "generates JWK and JWKS with default 2048 bits" do
-      result = JWK.generate_jwk_and_jwks()
+  # Generating a key takes far longer than any check of it.
+  setup_all do
+    %{result: JWK.generate_jwk_and_jwks()}
+  end
 
+  describe "generate_jwk_and_jwks/0" do
+    test "generates JWK and JWKS with default 2048 bits", %{result: result} do
       # Verify return structure
       assert is_map(result)
       assert is_map(result.jwk)
@@ -19,8 +22,7 @@ defmodule Portal.Crypto.JWKTest do
       assert n_bits == 2048
     end
 
-    test "JWK contains all required private key fields" do
-      result = JWK.generate_jwk_and_jwks()
+    test "JWK contains all required private key fields", %{result: result} do
       jwk = result.jwk
 
       assert jwk["kty"] == "RSA"
@@ -37,8 +39,7 @@ defmodule Portal.Crypto.JWKTest do
       assert is_binary(jwk["qi"])
     end
 
-    test "JWK values are base64url encoded without padding" do
-      result = JWK.generate_jwk_and_jwks()
+    test "JWK values are base64url encoded without padding", %{result: result} do
       jwk = result.jwk
 
       for field <- ["n", "e", "d", "p", "q", "dp", "dq", "qi"] do
@@ -49,8 +50,7 @@ defmodule Portal.Crypto.JWKTest do
       end
     end
 
-    test "JWKS contains public keys array" do
-      result = JWK.generate_jwk_and_jwks()
+    test "JWKS contains public keys array", %{result: result} do
       jwks = result.jwks
 
       assert is_map(jwks)
@@ -59,8 +59,7 @@ defmodule Portal.Crypto.JWKTest do
       assert length(jwks["keys"]) == 1
     end
 
-    test "JWKS public key contains only public fields" do
-      result = JWK.generate_jwk_and_jwks()
+    test "JWKS public key contains only public fields", %{result: result} do
       public_key = List.first(result.jwks["keys"])
 
       assert public_key["kty"] == "RSA"
@@ -79,8 +78,7 @@ defmodule Portal.Crypto.JWKTest do
       refute Map.has_key?(public_key, "qi")
     end
 
-    test "kid in JWK matches kid in JWKS" do
-      result = JWK.generate_jwk_and_jwks()
+    test "kid in JWK matches kid in JWKS", %{result: result} do
       jwk_kid = result.jwk["kid"]
       jwks_kid = List.first(result.jwks["keys"])["kid"]
 
@@ -88,9 +86,7 @@ defmodule Portal.Crypto.JWKTest do
       assert jwk_kid == result.kid
     end
 
-    test "kid is RFC 7638 compliant thumbprint" do
-      result = JWK.generate_jwk_and_jwks()
-
+    test "kid is RFC 7638 compliant thumbprint", %{result: result} do
       # Manually calculate the thumbprint according to RFC 7638
       thumbprint_json =
         JSON.encode!(%{
@@ -105,9 +101,7 @@ defmodule Portal.Crypto.JWKTest do
       assert result.jwk["kid"] == expected_kid
     end
 
-    test "kid is base64url encoded SHA256 hash without padding" do
-      result = JWK.generate_jwk_and_jwks()
-
+    test "kid is base64url encoded SHA256 hash without padding", %{result: result} do
       assert is_binary(result.kid)
       refute String.contains?(result.kid, "=")
       assert String.match?(result.kid, ~r/^[A-Za-z0-9_-]+$/)
@@ -115,8 +109,7 @@ defmodule Portal.Crypto.JWKTest do
       assert String.length(result.kid) == 43
     end
 
-    test "public key n and e values match in JWK and JWKS" do
-      result = JWK.generate_jwk_and_jwks()
+    test "public key n and e values match in JWK and JWKS", %{result: result} do
       public_key = List.first(result.jwks["keys"])
 
       assert result.jwk["n"] == public_key["n"]
@@ -133,9 +126,7 @@ defmodule Portal.Crypto.JWKTest do
       refute result1.kid == result2.kid
     end
 
-    test "public exponent is 65537" do
-      result = JWK.generate_jwk_and_jwks()
-
+    test "public exponent is 65537", %{result: result} do
       # Decode the base64url encoded exponent
       e_binary = Base.url_decode64!(result.jwk["e"], padding: false)
       e_int = :binary.decode_unsigned(e_binary)
@@ -166,8 +157,7 @@ defmodule Portal.Crypto.JWKTest do
   end
 
   describe "extract_public_key_components/1" do
-    test "extracts only public key fields from private JWK" do
-      result = JWK.generate_jwk_and_jwks()
+    test "extracts only public key fields from private JWK", %{result: result} do
       public_jwk = JWK.extract_public_key_components(result.jwk)
 
       assert public_jwk["kty"] == "RSA"
@@ -186,16 +176,14 @@ defmodule Portal.Crypto.JWKTest do
       refute Map.has_key?(public_jwk, "qi")
     end
 
-    test "extracted public key matches JWKS public key" do
-      result = JWK.generate_jwk_and_jwks()
+    test "extracted public key matches JWKS public key", %{result: result} do
       extracted = JWK.extract_public_key_components(result.jwk)
       jwks_public = List.first(result.jwks["keys"])
 
       assert extracted == jwks_public
     end
 
-    test "preserves all public fields exactly" do
-      result = JWK.generate_jwk_and_jwks()
+    test "preserves all public fields exactly", %{result: result} do
       public_jwk = JWK.extract_public_key_components(result.jwk)
 
       # Verify no transformation of values
@@ -209,8 +197,7 @@ defmodule Portal.Crypto.JWKTest do
   end
 
   describe "integration with JOSE libraries" do
-    test "generated JWKS can be used to sign and verify JWT tokens" do
-      result = JWK.generate_jwk_and_jwks()
+    test "generated JWKS can be used to sign and verify JWT tokens", %{result: result} do
       time = System.system_time(:second)
 
       # Create a simple JWT payload
@@ -262,8 +249,7 @@ defmodule Portal.Crypto.JWKTest do
   end
 
   describe "JWK mathematical properties" do
-    test "RSA private key components satisfy mathematical relationships" do
-      result = JWK.generate_jwk_and_jwks()
+    test "RSA private key components satisfy mathematical relationships", %{result: result} do
       jwk = result.jwk
 
       # Decode all components
@@ -279,8 +265,7 @@ defmodule Portal.Crypto.JWKTest do
       assert e == 65_537
     end
 
-    test "dp and dq are correctly computed" do
-      result = JWK.generate_jwk_and_jwks()
+    test "dp and dq are correctly computed", %{result: result} do
       jwk = result.jwk
 
       # Decode components
@@ -297,8 +282,7 @@ defmodule Portal.Crypto.JWKTest do
       assert dq == rem(d, q - 1)
     end
 
-    test "qi (CRT coefficient) satisfies q * qi ≡ 1 (mod p)" do
-      result = JWK.generate_jwk_and_jwks()
+    test "qi (CRT coefficient) satisfies q * qi ≡ 1 (mod p)", %{result: result} do
       jwk = result.jwk
 
       # Decode components
@@ -312,9 +296,7 @@ defmodule Portal.Crypto.JWKTest do
   end
 
   describe "base64url encoding" do
-    test "all encoded values use URL-safe characters only" do
-      result = JWK.generate_jwk_and_jwks()
-
+    test "all encoded values use URL-safe characters only", %{result: result} do
       for field <- ["n", "e", "d", "p", "q", "dp", "dq", "qi"] do
         value = result.jwk[field]
         # Should only contain A-Z, a-z, 0-9, -, _
@@ -326,18 +308,14 @@ defmodule Portal.Crypto.JWKTest do
       end
     end
 
-    test "kid uses URL-safe base64 encoding" do
-      result = JWK.generate_jwk_and_jwks()
-
+    test "kid uses URL-safe base64 encoding", %{result: result} do
       assert String.match?(result.kid, ~r/^[A-Za-z0-9_-]+$/)
       refute String.contains?(result.kid, "+")
       refute String.contains?(result.kid, "/")
       refute String.contains?(result.kid, "=")
     end
 
-    test "encoded values can be decoded back" do
-      result = JWK.generate_jwk_and_jwks()
-
+    test "encoded values can be decoded back", %{result: result} do
       for field <- ["n", "e", "d", "p", "q", "dp", "dq", "qi"] do
         value = result.jwk[field]
         # Should be decodable
@@ -347,9 +325,7 @@ defmodule Portal.Crypto.JWKTest do
   end
 
   describe "RFC 7638 thumbprint compliance" do
-    test "thumbprint uses lexicographically sorted keys" do
-      result = JWK.generate_jwk_and_jwks()
-
+    test "thumbprint uses lexicographically sorted keys", %{result: result} do
       # RFC 7638 requires keys to be in lexicographic order: e, kty, n
       thumbprint_json =
         JSON.encode!(%{

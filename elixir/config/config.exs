@@ -43,6 +43,7 @@ config :req,
   default_options: [plugins: [Portal.Req.SSRFProtection]]
 
 config :portal, Portal.OAuth.ClientMetadata,
+  icon_timeout: :timer.seconds(5),
   req_opts: [],
   ssrf_protection_opts: []
 
