@@ -11,6 +11,11 @@ import Testing
 
 @testable import FirezoneKit
 
+/// User defaults where an MDM profile forces some of the settings.
+///
+/// macOS behaviour that no test checks against the real thing:
+/// - A forced value wins over the one the app has set, and `objectIsForced` reports it.
+/// - Forced values do not appear in the app's persistent domain.
 final class ForcedUserDefaults: UserDefaults {
   let domainName: String
   private let forcedKeys: Set<String>

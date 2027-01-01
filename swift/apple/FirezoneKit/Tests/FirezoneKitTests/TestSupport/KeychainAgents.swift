@@ -9,7 +9,15 @@
 
   @testable import FirezoneKit
 
-  /// A keychain agent server and the agents connected to it.
+  /// A keychain agent server and the agents connected to it, all in the test's process.
+  ///
+  /// macOS behaviour that no test checks against the real thing:
+  /// - launchd starts one agent per login session and restarts it when it exits.
+  /// - The extension's Mach service can be reached from every login session.
+  /// - Both sides refuse a peer without the right code signature. The anonymous listener
+  ///   has no such requirement.
+  /// - Every connection here has the user ID of the test, so agents of different users
+  ///   look the same to the server.
   @MainActor
   final class KeychainAgents {
     let server: KeychainAgentServer
