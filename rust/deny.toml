@@ -277,7 +277,6 @@ skip = [
     "parking_lot", # arboard, hickory, moka, string_cache, tao and tracing-subscriber are still on 0.12.
     "parking_lot_core",
     "png",
-    "proc-macro-crate",
     "rand",
     "rand_core",
     "serde_spanned",
