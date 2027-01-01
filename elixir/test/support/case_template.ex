@@ -8,6 +8,24 @@ defmodule Portal.CaseTemplate do
   as redundant.
   """
 
+  @doc """
+  Erlang compiler options for test modules.
+
+  A test runs once, so optimizing its code costs more time than it saves.
+  """
+  def compile_options do
+    [
+      :no_copt,
+      :no_bool_opt,
+      :no_share_opt,
+      :no_recv_opt,
+      :no_bsm_opt,
+      :no_ssa_opt,
+      :no_throw_opt,
+      :no_postopt
+    ]
+  end
+
   defmacro __using__(_opts) do
     quote do
       setup tags do

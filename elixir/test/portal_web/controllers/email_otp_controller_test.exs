@@ -585,7 +585,7 @@ defmodule PortalWeb.EmailOTPControllerTest do
         )
 
       # Initiate sign-in to get a valid cookie and passcode
-      conn =
+      sign_in_conn =
         post(conn, ~p"/#{account.id}/sign_in/email_otp/#{provider.id}", %{
           "email" => %{"email" => actor.email}
         })
@@ -594,19 +594,22 @@ defmodule PortalWeb.EmailOTPControllerTest do
       assert_received {:email, email}
       code = extract_code_from_email(email)
 
-      # First verification should succeed
-      conn =
-        conn
+      verify = fn ->
+        sign_in_conn
         |> recycle_with_cookie()
         |> post(~p"/#{account.id}/sign_in/email_otp/#{provider.id}/verify", %{
           "secret" => code
         })
+      end
 
-      # Should redirect to portal (browser context) - goes to sites page
-      assert redirected_to(conn) =~ "/sites"
+      assert redirected_to(verify.()) =~ "/sites"
 
-      # The cookie should have been deleted after successful verification
-      assert get_cookie(conn) == nil
+      # The same cookie and code again, as an attacker who captured both would send
+      conn = verify.()
+
+      assert redirected_to(conn) =~ ~p"/#{account.id}"
+      refute redirected_to(conn) =~ "/sites"
+      assert flash(conn, :error) =~ "The sign in code is invalid or expired."
     end
 
     test "rejects portal sign-in when provider context is clients_only", %{

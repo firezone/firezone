@@ -3,6 +3,7 @@ defmodule Portal.Changes.Hooks.IruDevicesTest do
   import Portal.Changes.Hooks.IruDevices
   import Portal.DevicePostureFixtures
   import Portal.IruFixtures
+  import Portal.WALFixtures
   alias Portal.Changes.Change
   alias Portal.Iru
   alias Portal.PubSub
@@ -11,14 +12,6 @@ defmodule Portal.Changes.Hooks.IruDevicesTest do
     account = device_posture_account_fixture()
     :ok = PubSub.Changes.subscribe(account.id, :iru_devices)
     %{account: account, provider: iru_posture_provider_fixture(account: account)}
-  end
-
-  # A WAL row: every column under a string key.
-  defp wal(row) do
-    row
-    |> Map.from_struct()
-    |> Map.drop([:__meta__])
-    |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
   end
 
   test "an insert is broadcast to the account", %{provider: provider} do

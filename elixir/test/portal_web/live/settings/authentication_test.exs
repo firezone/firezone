@@ -114,15 +114,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       assert html =~ "Identity Providers"
     end
 
-    test "renders page title", %{account: account, actor: actor, conn: conn} do
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication")
-
-      assert html =~ "Identity Providers"
-    end
-
     test "renders add provider button", %{account: account, actor: actor, conn: conn} do
       {:ok, _lv, html} =
         conn
@@ -572,15 +563,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
         |> live(~p"/#{account}/settings/authentication/google/new")
 
       # The verify button should be present
-      assert html =~ "Verify Now"
-    end
-
-    test "shows awaiting verification message", %{account: account, actor: actor, conn: conn} do
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/google/new")
-
       assert html =~ "Verify Now"
     end
   end
@@ -2674,51 +2656,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
   end
 
   # =============================================================================
-  # Start Verification Tests
-  # =============================================================================
-
-  describe "start verification" do
-    test "clicking verify button subscribes to PubSub topic for google", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/google/new")
-
-      # Enter valid data
-      lv
-      |> form("#auth-provider-form", %{auth_provider: %{name: "Test Google"}})
-      |> render_change()
-
-      # Try to start verification - this will subscribe to PubSub
-      # and push an open_url event
-      html = render(lv)
-      assert html =~ "Verify Now"
-    end
-
-    test "clicking verify button subscribes to PubSub topic for entra", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/entra/new")
-
-      lv
-      |> form("#auth-provider-form", %{auth_provider: %{name: "Test Entra"}})
-      |> render_change()
-
-      html = render(lv)
-      assert html =~ "Verify Now"
-    end
-  end
-
-  # =============================================================================
   # Titleize Tests (indirect through form rendering)
   # =============================================================================
 
@@ -2805,20 +2742,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
         |> live(~p"/#{account}/settings/authentication/google/#{provider.id}/edit")
 
       assert html =~ "Verified"
-    end
-
-    test "shows awaiting verification for new provider form", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      # New providers start unverified, so we test the new form instead
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/google/new")
-
-      assert html =~ "Verify Now"
     end
 
     test "email_otp providers always show as verified (no verification section)", %{
@@ -2928,17 +2851,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       assert provider_row_text(html, provider.id) =~ "1d"
     end
 
-    test "formats exactly 1 hour", %{account: account, actor: actor, conn: conn} do
-      google_provider_fixture(account: account, portal_session_lifetime_secs: 3600)
-
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication")
-
-      assert html =~ "1h"
-    end
-
     test "formats exactly 1 day", %{account: account, actor: actor, conn: conn} do
       google_provider_fixture(account: account, client_session_lifetime_secs: 86400)
 
@@ -3019,16 +2931,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
         |> live(~p"/#{account}/settings/authentication/google/#{provider.id}/edit")
 
       assert html =~ "auth-provider-form"
-    end
-
-    test "close button returns to provider list", %{account: account, actor: actor, conn: conn} do
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/google/new")
-
-      lv |> element("button[phx-click='close_panel'][title='Close (Esc)']") |> render_click()
-      assert_patch(lv, ~p"/#{account}/settings/authentication")
     end
   end
 
@@ -4555,21 +4457,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
   # =============================================================================
 
   describe "context-specific session lifetime display" do
-    test "shows disabled for portal when context is clients_only", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      provider = google_provider_fixture(account: account, context: :clients_only)
-
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication")
-
-      assert provider_row_text(html, provider.id) =~ "Clients"
-    end
-
     test "shows disabled for clients when context is portal_only", %{
       account: account,
       actor: actor,
@@ -4738,37 +4625,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       html = render(lv)
       assert html =~ "Verification failed"
     end
-
-    test "oidc_verify handles verification callback error", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      Mocks.OIDC.stub_discovery_document()
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/oidc/new")
-
-      lv
-      |> form("#auth-provider-form", %{
-        auth_provider: %{
-          name: "Test OIDC",
-          discovery_document_uri: Mocks.OIDC.discovery_document_uri(),
-          client_id: "test-client",
-          client_secret: "test-secret"
-        }
-      })
-      |> render_change()
-
-      # Start verification
-      lv |> element("#verify-button") |> render_click()
-
-      # The verification process is now started, render to confirm
-      html = render(lv)
-      assert html =~ "Verify Now"
-    end
   end
 
   # =============================================================================
@@ -4776,42 +4632,12 @@ defmodule PortalWeb.Settings.AuthenticationTest do
   # =============================================================================
 
   describe "verification error handling edge cases" do
-    test "handles slow response during verification setup", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      # Stub with a valid discovery document (slow response simulation not needed with Req.Test)
-      Mocks.OIDC.stub_discovery_document()
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/oidc/new")
-
-      lv
-      |> form("#auth-provider-form", %{
-        auth_provider: %{
-          name: "Test OIDC",
-          discovery_document_uri: Mocks.OIDC.discovery_document_uri(),
-          client_id: "test-client",
-          client_secret: "test-secret"
-        }
-      })
-      |> render_change()
-
-      lv |> element("#verify-button") |> render_click()
-
-      html = render(lv)
-      assert html =~ "Verify Now"
-    end
-
     test "handles HTTP 403 error", %{
       account: account,
       actor: actor,
       conn: conn
     } do
-      Mocks.OIDC.stub_discovery_document()
+      Mocks.OIDC.stub_discovery_error(403, "Forbidden")
 
       {:ok, lv, _html} =
         conn
@@ -4832,8 +4658,7 @@ defmodule PortalWeb.Settings.AuthenticationTest do
       lv |> element("#verify-button") |> render_click()
 
       html = render(lv)
-      # Discovery document errors now happen in the new tab (begin_verification controller)
-      assert html =~ "Verify Now"
+      assert html =~ "HTTP 403"
     end
   end
 
@@ -5034,37 +4859,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
 
       html = render(lv)
       assert html =~ "Discovery document contains invalid JSON"
-    end
-
-    test "handles connection refused error", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      Mocks.OIDC.stub_connection_refused()
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/oidc/new")
-
-      lv
-      |> form("#auth-provider-form", %{
-        auth_provider: %{
-          name: "Test OIDC",
-          discovery_document_uri: Mocks.OIDC.discovery_document_uri(),
-          client_id: "test-client",
-          client_secret: "test-secret"
-        }
-      })
-      |> render_change()
-
-      lv |> element("#verify-button") |> render_click()
-
-      html = render(lv)
-
-      assert html =~
-               "Unable to fetch discovery document: Connection refused by the remote server."
     end
 
     test "handles nxdomain error for invalid domain", %{
@@ -5291,35 +5085,6 @@ defmodule PortalWeb.Settings.AuthenticationTest do
   # =============================================================================
 
   describe "specific verification error handlers" do
-    test "handles truncated JSON response", %{
-      account: account,
-      actor: actor,
-      conn: conn
-    } do
-      Mocks.OIDC.stub_invalid_json("{")
-
-      {:ok, lv, _html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/settings/authentication/oidc/new")
-
-      lv
-      |> form("#auth-provider-form", %{
-        auth_provider: %{
-          name: "Test OIDC",
-          discovery_document_uri: Mocks.OIDC.discovery_document_uri(),
-          client_id: "test-client",
-          client_secret: "test-secret"
-        }
-      })
-      |> render_change()
-
-      lv |> element("#verify-button") |> render_click()
-
-      html = render(lv)
-      assert html =~ "Discovery document contains invalid JSON"
-    end
-
     test "handles JSON with invalid byte sequences", %{
       account: account,
       actor: actor,

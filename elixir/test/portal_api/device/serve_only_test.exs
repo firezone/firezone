@@ -18,28 +18,11 @@ defmodule PortalAPI.Device.ServeOnlyTest do
   @user_agent "Ubuntu/22.04 connlib/1.5.16"
 
   setup do
-    for queue <- [:client_session_queue, :gateway_session_queue, :policy_authorization_queue] do
-      Portal.Config.put_env_override(queue,
-        name: {:via, Registry, {Portal.Test.QueueRegistry, {self(), queue}}}
-      )
-    end
-
-    queues = [
-      {:policy_authorization_queue, PortalAPI.Client.Protocol.policy_authorization_queue_opts()},
-      {:client_session_queue, PortalAPI.Client.Socket.client_session_queue_opts()},
-      {:gateway_session_queue, PortalAPI.Gateway.Socket.gateway_session_queue_opts()}
-    ]
-
-    for {queue, opts} <- queues do
-      start_supervised!(
-        {Portal.Queue,
-         Keyword.merge(opts,
-           name: Portal.Queue.name(queue),
-           callers: [self()],
-           flush_on_terminate: false
-         )}
-      )
-    end
+    start_isolated_queues!([
+      :client_session_queue,
+      :gateway_session_queue,
+      :policy_authorization_queue
+    ])
 
     account = account_fixture()
     site = site_fixture(account: account)
@@ -420,31 +403,6 @@ defmodule PortalAPI.Device.ServeOnlyTest do
 
     initiator = client_fixture(account: account, actor: actor) |> fetch_device!()
     {initiator, join_client(initiator, subject)}
-  end
-
-  defp join_client(client, subject) do
-    client = %{
-      client
-      | token_id: subject.credential.id,
-        public_key: generate_public_key(),
-        last_seen_user_agent: subject.context.user_agent,
-        last_seen_version: "1.5.16",
-        last_seen_at: DateTime.utc_now()
-    }
-
-    {:ok, _reply, socket} =
-      PortalAPI.Client.V3.Socket
-      |> socket("client:#{client.id}", %{
-        client: client,
-        session_ref: make_ref(),
-        subject: subject,
-        client_version: "1.5.16",
-        trust_anchor_certificate_ids: []
-      })
-      |> subscribe_and_join(PortalAPI.Client.V3.Channel, "client")
-
-    assert_push "init", _
-    socket
   end
 
   defp change(op, old_struct, struct) do

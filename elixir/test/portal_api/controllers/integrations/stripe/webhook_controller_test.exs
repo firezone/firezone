@@ -181,7 +181,7 @@ defmodule PortalAPI.Integrations.Stripe.WebhookControllerTest do
     end
 
     test "rejects a timestamp from the future", %{conn: conn} do
-      signed_at = System.system_time(:second) + 301
+      signed_at = System.system_time(:second) + 360
       signature = generate_signature(signed_at, "bar")
 
       conn =

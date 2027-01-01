@@ -21,6 +21,7 @@ defmodule Portal.MixProject do
       test_paths: ["test"] ++ ops_paths("test"),
       start_permanent: Mix.env() == :prod,
       test_coverage: [tool: ExCoveralls],
+      test_elixirc_options: [module_definition: :interpreted],
       test_ignore_filters: [~r"^test/fixtures/", ~r"^ops/test/support/"],
       listeners: listeners(),
       docs: [
