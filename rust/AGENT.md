@@ -35,6 +35,8 @@ Follow the [Rust coding guidelines](CODING_GUIDELINES.md).
 - Prefer `tracing::Span`s to provide context to a log statement over including fields in individual events, especially in highly-concurrent code where log messages may be interleaved. Try to avoid (debug)-printing entire structs in spans as they will only clutter the log, prefer identifiers such as connection IDs or resource IDs.
 - `WARN` and `ERROR` logs create Sentry issues.
   A failure that is handled, retried or has a fallback is logged on `DEBUG`.
+- Use `logging::local_error!` for a problem that only the customer can fix, such as a full disk or a firewall rule.
+  It logs on `ERROR` but does not create a Sentry issue.
 - Log on `DEBUG` (`TRACE` if it is triggered per packet) when a branch skips, drops or ignores something, so the behaviour of the system can be understood from its logs.
 - A log message says what happened, nothing else.
   Don't repeat what a span, the module path or another log already says, and don't describe what happens next.

@@ -569,7 +569,7 @@ fn write_report(root: &Path, report: &Report) -> Outcome {
             if e.any_downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull) =>
         {
-            tracing::debug!(path = %path.display(), "{e:#}");
+            logging::local_error!(path = %path.display(), "{e:#}");
 
             Outcome::DiskFull
         }
