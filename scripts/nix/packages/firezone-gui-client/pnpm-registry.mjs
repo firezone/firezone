@@ -7,10 +7,14 @@ import { join, normalize } from "node:path";
 const [root, portFile] = process.argv.slice(2);
 
 const server = createServer((req, res) => {
-  const path = normalize(decodeURIComponent(new URL(req.url, "http://localhost").pathname));
+  const path = normalize(
+    decodeURIComponent(new URL(req.url, "http://localhost").pathname)
+  );
   createReadStream(join(root, path))
     .on("error", () => res.writeHead(404).end())
-    .on("open", () => res.writeHead(200, { "content-type": "application/octet-stream" }))
+    .on("open", () =>
+      res.writeHead(200, { "content-type": "application/octet-stream" })
+    )
     .pipe(res);
 });
 
