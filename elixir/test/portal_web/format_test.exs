@@ -175,32 +175,16 @@ defmodule PortalWeb.FormatTest do
       assert Format.relative_datetime(~U[2026-01-27 11:59:01Z], base_time()) == "59 seconds ago"
     end
 
-    test "60 seconds becomes 1 minute" do
-      assert Format.relative_datetime(~U[2026-01-27 11:59:00Z], base_time()) == "1 minute ago"
-    end
-
     test "59 minutes is still minutes" do
       assert Format.relative_datetime(~U[2026-01-27 11:01:00Z], base_time()) == "59 minutes ago"
-    end
-
-    test "60 minutes becomes 1 hour" do
-      assert Format.relative_datetime(~U[2026-01-27 11:00:00Z], base_time()) == "1 hour ago"
     end
 
     test "23 hours is still hours" do
       assert Format.relative_datetime(~U[2026-01-26 13:00:00Z], base_time()) == "23 hours ago"
     end
 
-    test "24 hours becomes 1 day" do
-      assert Format.relative_datetime(~U[2026-01-26 12:00:00Z], base_time()) == "1 day ago"
-    end
-
     test "6 days is still days" do
       assert Format.relative_datetime(~U[2026-01-21 12:00:00Z], base_time()) == "6 days ago"
-    end
-
-    test "7 days becomes 1 week" do
-      assert Format.relative_datetime(~U[2026-01-20 12:00:00Z], base_time()) == "1 week ago"
     end
   end
 

@@ -35,14 +35,6 @@ defmodule Portal.DeviceFixtures do
     }
   end
 
-  def sync_device_ipv4(%Portal.Device{} = device, %Postgrex.INET{} = address) do
-    Portal.Repo.update!(Ecto.Changeset.change(device, ipv4: address))
-  end
-
-  def sync_device_ipv6(%Portal.Device{} = device, %Postgrex.INET{} = address) do
-    Portal.Repo.update!(Ecto.Changeset.change(device, ipv6: address))
-  end
-
   @doc """
   Returns the device row used by channel and API tests.
   """
@@ -180,10 +172,7 @@ defmodule Portal.DeviceFixtures do
         :error -> valid_ipv6_address_attrs().address
       end
 
-    device =
-      device
-      |> maybe_sync_device_ipv4(ipv4)
-      |> maybe_sync_device_ipv6(ipv6)
+    device = sync_device_addresses(device, ipv4: ipv4, ipv6: ipv6)
 
     # Every client has the actor it was created by in device_actors, as the
     # backfill left production.
@@ -381,10 +370,7 @@ defmodule Portal.DeviceFixtures do
         :error -> valid_ipv6_address_attrs().address
       end
 
-    gateway =
-      gateway
-      |> maybe_sync_device_ipv4(ipv4)
-      |> maybe_sync_device_ipv6(ipv6)
+    gateway = sync_device_addresses(gateway, ipv4: ipv4, ipv6: ipv6)
 
     # Always record a latest session (gateways always have sessions in
     # practice). Defaults to a legacy multi-owner site token; pass
@@ -462,11 +448,13 @@ defmodule Portal.DeviceFixtures do
     end
   end
 
-  defp maybe_sync_device_ipv4(device, nil), do: device
-  defp maybe_sync_device_ipv4(device, ipv4), do: sync_device_ipv4(device, ipv4)
+  defp sync_device_addresses(device, addresses) do
+    addresses = Keyword.reject(addresses, fn {_field, address} -> is_nil(address) end)
 
-  defp maybe_sync_device_ipv6(device, nil), do: device
-  defp maybe_sync_device_ipv6(device, ipv6), do: sync_device_ipv6(device, ipv6)
+    device
+    |> Ecto.Changeset.change(addresses)
+    |> Portal.Repo.update!()
+  end
 
   defp extract_address(nil), do: nil
   defp extract_address(%Postgrex.INET{} = address), do: address

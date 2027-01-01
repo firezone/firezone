@@ -11,9 +11,7 @@ defmodule PortalAPI.Device.V7.SocketTest do
   @range %{"proto_min" => "5", "proto_max" => "7"}
 
   setup do
-    Portal.Config.put_env_override(:client_session_queue,
-      name: {:via, Registry, {Portal.Test.QueueRegistry, {self(), :client_session_queue}}}
-    )
+    isolate_queue_name(:client_session_queue)
 
     encoded_token = client_token_fixture() |> encode_token()
     %{encoded_token: encoded_token}

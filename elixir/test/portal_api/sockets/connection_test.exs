@@ -26,21 +26,11 @@ defmodule PortalAPI.Sockets.ConnectionTest do
   end
 
   setup do
-    for queue <- [:client_session_queue, :gateway_session_queue, :policy_authorization_queue] do
-      Portal.Config.put_env_override(queue,
-        name: {:via, Registry, {Portal.Test.QueueRegistry, {self(), queue}}}
-      )
-    end
-
-    for opts <- [
-          PortalAPI.Client.Socket.client_session_queue_opts(),
-          PortalAPI.Gateway.Socket.gateway_session_queue_opts(),
-          PortalAPI.Client.Protocol.policy_authorization_queue_opts()
-        ] do
-      start_supervised!(
-        {Portal.Queue, Keyword.merge(opts, callers: [self()], flush_on_terminate: false)}
-      )
-    end
+    start_isolated_queues!([
+      :client_session_queue,
+      :gateway_session_queue,
+      :policy_authorization_queue
+    ])
 
     server =
       start_supervised!(

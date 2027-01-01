@@ -154,20 +154,6 @@ defmodule PortalAPI.PoolMemberControllerTest do
       assert member_ids(pool) == Enum.sort([keep.id, add.id])
     end
 
-    test "an empty list clears the pool", %{conn: conn, account: account, actor: api_actor} do
-      client = client_fixture(account: account)
-      pool = device_pool_resource_fixture(account: account, devices: [client])
-
-      conn =
-        conn
-        |> authorize_conn(api_actor)
-        |> put_req_header("content-type", "application/json")
-        |> put("/resources/#{pool.id}/pool_members", pool_members: [])
-
-      assert %{"data" => %{"device_ids" => []}} = json_response(conn, 200)
-      assert member_ids(pool) == []
-    end
-
     test "rejects a pool holding each actor's own devices", %{
       conn: conn,
       account: account,

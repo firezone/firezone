@@ -2,10 +2,13 @@ defmodule Portal.Crypto.RSATest do
   use ExUnit.Case, async: true
   alias Portal.Crypto.RSA
 
-  describe "generate/0" do
-    test "generates RSA keypair with default 2048 bits" do
-      keypair = RSA.generate()
+  # Generating a key takes far longer than any check of it.
+  setup_all do
+    %{keypair: RSA.generate()}
+  end
 
+  describe "generate/0" do
+    test "generates RSA keypair with default 2048 bits", %{keypair: keypair} do
       # Verify return structure and types
       assert is_map(keypair)
       assert is_tuple(keypair.private)
@@ -22,104 +25,78 @@ defmodule Portal.Crypto.RSATest do
       assert modulus_bits == 2048
     end
 
-    test "private key is an RSAPrivateKey tuple" do
-      keypair = RSA.generate()
-
+    test "private key is an RSAPrivateKey tuple", %{keypair: keypair} do
       assert {:RSAPrivateKey, _v, _n, _e, _d, _p, _q, _e1, _e2, _coeff, _other} = keypair.private
     end
 
-    test "public key is an RSAPublicKey tuple" do
-      keypair = RSA.generate()
-
+    test "public key is an RSAPublicKey tuple", %{keypair: keypair} do
       assert {:RSAPublicKey, _n, _e} = keypair.public
     end
 
-    test "public key modulus matches private key modulus" do
-      keypair = RSA.generate()
-
+    test "public key modulus matches private key modulus", %{keypair: keypair} do
       {:RSAPrivateKey, _v, priv_n, _e, _d, _p, _q, _e1, _e2, _coeff, _other} = keypair.private
       {:RSAPublicKey, pub_n, _e} = keypair.public
 
       assert priv_n == pub_n
     end
 
-    test "public key exponent matches private key exponent" do
-      keypair = RSA.generate()
-
+    test "public key exponent matches private key exponent", %{keypair: keypair} do
       {:RSAPrivateKey, _v, _n, priv_e, _d, _p, _q, _e1, _e2, _coeff, _other} = keypair.private
       {:RSAPublicKey, _n, pub_e} = keypair.public
 
       assert priv_e == pub_e
     end
 
-    test "public exponent is 65537" do
-      keypair = RSA.generate()
-
+    test "public exponent is 65537", %{keypair: keypair} do
       {:RSAPublicKey, _n, e} = keypair.public
 
       assert e == 65_537
     end
 
-    test "private_pem is valid PEM format" do
-      keypair = RSA.generate()
-
+    test "private_pem is valid PEM format", %{keypair: keypair} do
       assert is_binary(keypair.private_pem)
       assert String.starts_with?(keypair.private_pem, "-----BEGIN RSA PRIVATE KEY-----")
       assert String.contains?(keypair.private_pem, "-----END RSA PRIVATE KEY-----")
     end
 
-    test "public_pem is valid PEM format" do
-      keypair = RSA.generate()
-
+    test "public_pem is valid PEM format", %{keypair: keypair} do
       assert is_binary(keypair.public_pem)
       assert String.starts_with?(keypair.public_pem, "-----BEGIN PUBLIC KEY-----")
       assert String.contains?(keypair.public_pem, "-----END PUBLIC KEY-----")
     end
 
-    test "private_der is binary" do
-      keypair = RSA.generate()
-
+    test "private_der is binary", %{keypair: keypair} do
       assert is_binary(keypair.private_der)
       assert byte_size(keypair.private_der) > 0
     end
 
-    test "public_der is binary" do
-      keypair = RSA.generate()
-
+    test "public_der is binary", %{keypair: keypair} do
       assert is_binary(keypair.public_der)
       assert byte_size(keypair.public_der) > 0
     end
 
-    test "private_pem can be decoded back to private key" do
-      keypair = RSA.generate()
-
+    test "private_pem can be decoded back to private key", %{keypair: keypair} do
       [entry] = :public_key.pem_decode(keypair.private_pem)
       decoded_key = :public_key.pem_entry_decode(entry)
 
       assert {:RSAPrivateKey, _, _, _, _, _, _, _, _, _, _} = decoded_key
     end
 
-    test "public_pem can be decoded back to public key" do
-      keypair = RSA.generate()
-
+    test "public_pem can be decoded back to public key", %{keypair: keypair} do
       [entry] = :public_key.pem_decode(keypair.public_pem)
       decoded_key = :public_key.pem_entry_decode(entry)
 
       assert {:RSAPublicKey, _, _} = decoded_key
     end
 
-    test "private_der can be decoded back to private key" do
-      keypair = RSA.generate()
-
+    test "private_der can be decoded back to private key", %{keypair: keypair} do
       decoded_key = :public_key.der_decode(:RSAPrivateKey, keypair.private_der)
 
       assert {:RSAPrivateKey, _, _, _, _, _, _, _, _, _, _} = decoded_key
       assert decoded_key == keypair.private
     end
 
-    test "public_der can be decoded back to public key" do
-      keypair = RSA.generate()
-
+    test "public_der can be decoded back to public key", %{keypair: keypair} do
       decoded_key = :public_key.der_decode(:RSAPublicKey, keypair.public_der)
 
       assert {:RSAPublicKey, _, _} = decoded_key
@@ -156,8 +133,7 @@ defmodule Portal.Crypto.RSATest do
   end
 
   describe "key cryptographic properties" do
-    test "generated keys can be used for encryption and decryption" do
-      keypair = RSA.generate()
+    test "generated keys can be used for encryption and decryption", %{keypair: keypair} do
       plaintext = "test message"
 
       # Encrypt with public key
@@ -169,8 +145,7 @@ defmodule Portal.Crypto.RSATest do
       assert decrypted == plaintext
     end
 
-    test "generated keys can be used for signing and verification" do
-      keypair = RSA.generate()
+    test "generated keys can be used for signing and verification", %{keypair: keypair} do
       message = "test message"
       digest = :crypto.hash(:sha256, message)
 
