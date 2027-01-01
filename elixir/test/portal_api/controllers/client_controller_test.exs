@@ -770,7 +770,7 @@ defmodule PortalAPI.ClientControllerTest do
 
   describe "unverify/2" do
     test "returns error when not authorized", %{conn: conn, client: client} do
-      conn = put(conn, ~p"/clients/#{client}/verify", %{})
+      conn = put(conn, ~p"/clients/#{client}/unverify", %{})
 
       assert %{"type" => "about:blank", "status" => 401, "title" => "Unauthorized"} =
                json_response(conn, 401)

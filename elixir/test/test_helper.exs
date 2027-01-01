@@ -24,21 +24,8 @@ end
 
 Ecto.Adapters.SQL.Sandbox.checkin(Portal.Repo)
 
-# Migration-created partitions age as a developer reuses the test database.
-# Extend the ingestion window before any sandbox transactions take locks.
-Ecto.Adapters.SQL.Sandbox.unboxed_run(Portal.Repo, fn ->
-  for date <- Portal.Workers.PartitionLogTables.ingestion_dates(Date.utc_today()) do
-    name = "flow_logs_" <> Calendar.strftime(date, "%Y%m%d")
-    lower = Date.to_iso8601(date) <> " 00:00:00+00"
-    upper = Date.to_iso8601(Date.add(date, 1)) <> " 00:00:00+00"
-
-    Portal.Repo.query!(
-      "CREATE TABLE IF NOT EXISTS #{name} PARTITION OF flow_logs FOR VALUES FROM ('#{lower}') TO ('#{upper}')",
-      [],
-      log: false
-    )
-  end
-end)
+# Before any sandbox transaction takes locks on the log tables.
+Portal.Test.LogPartitions.collapse!()
 
 {:ok, _pid} = Registry.start_link(keys: :unique, name: Portal.Test.QueueRegistry)
 

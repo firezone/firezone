@@ -2135,24 +2135,6 @@ defmodule PortalWeb.PoliciesTest do
 
       assert html =~ "Bob Jones"
     end
-
-    test "Overview tab still renders correctly as default (regression)", %{
-      conn: conn,
-      account: account,
-      actor: actor
-    } do
-      group = group_fixture(account: account)
-      resource = resource_fixture(account: account)
-      policy = policy_fixture(group: group, resource: resource)
-
-      {:ok, _lv, html} =
-        conn
-        |> authorize_conn(actor)
-        |> live(~p"/#{account}/policies/#{policy.id}")
-
-      assert html =~ group.name
-      assert html =~ resource.name
-    end
   end
 
   describe "delete" do

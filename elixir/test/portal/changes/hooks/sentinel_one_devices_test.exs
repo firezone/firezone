@@ -3,6 +3,7 @@ defmodule Portal.Changes.Hooks.SentinelOneDevicesTest do
   import Portal.Changes.Hooks.SentinelOneDevices
   import Portal.DevicePostureFixtures
   import Portal.SentinelOneFixtures
+  import Portal.WALFixtures
   alias Portal.Changes.Change
   alias Portal.SentinelOne
   alias Portal.PubSub
@@ -11,14 +12,6 @@ defmodule Portal.Changes.Hooks.SentinelOneDevicesTest do
     account = device_posture_account_fixture()
     :ok = PubSub.Changes.subscribe(account.id, :sentinelone_devices)
     %{account: account, provider: sentinelone_posture_provider_fixture(account: account)}
-  end
-
-  # A WAL row: every column under a string key.
-  defp wal(row) do
-    row
-    |> Map.from_struct()
-    |> Map.drop([:__meta__])
-    |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
   end
 
   test "an insert is broadcast to the account", %{provider: provider} do

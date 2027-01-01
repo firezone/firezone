@@ -32,8 +32,6 @@ defmodule Portal.OAuth.ClientMetadata do
   @icon_types ~w[image/png image/jpeg image/gif image/webp image/x-icon image/vnd.microsoft.icon]
 
   @timeout :timer.seconds(5)
-  # Shared by the logo and the favicon attempt.
-  @icon_timeout :timer.seconds(5)
   # Client ID Metadata Documents are deliberately small. Keeping the draft's
   # recommended 5 KiB limit also prevents a pre-authentication egress endpoint
   # from becoming a cheap memory-amplification primitive.
@@ -269,11 +267,17 @@ defmodule Portal.OAuth.ClientMetadata do
   # it just shows its initial instead. Tried in the order a client would expect
   # it to be honoured.
   defp fetch_icon(document) do
-    deadline = System.monotonic_time(:millisecond) + @icon_timeout
+    deadline = System.monotonic_time(:millisecond) + icon_timeout()
 
     [document["logo_uri"], favicon_uri(document["client_uri"])]
     |> Enum.reject(&is_nil/1)
     |> Enum.find_value(&get_icon(&1, deadline))
+  end
+
+  # Shared by the logo and the favicon attempt.
+  defp icon_timeout do
+    Portal.Config.fetch_env!(:portal, __MODULE__)
+    |> Keyword.fetch!(:icon_timeout)
   end
 
   defp favicon_uri(nil), do: nil
