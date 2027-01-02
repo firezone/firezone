@@ -366,99 +366,99 @@ url = "https://github.com/aya-rs/bpf-linker/releases/download/v0.13.0/bpf-linker
 url_api = "https://api.github.com/repos/aya-rs/bpf-linker/releases/assets/701233446"
 
 [[tools."github:bencherdev/bencher"]]
-version = "0.6.17"
+version = "0.6.21"
 backend = "github:bencherdev/bencher"
-specifiers = ["0.6.17"]
+specifiers = ["0.6.21"]
 
 [tools."github:bencherdev/bencher".options]
 asset_pattern = "bencher-*-linux-arm-64"
 
 [tools."github:bencherdev/bencher"."platforms.linux-arm64"]
-checksum = "sha256:efce8fb6fa1629e29dcadf27499c0244b4a058182e497cd9695d2ee1b7ed6a89"
-url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-linux-arm-64"
-url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096392"
+checksum = "sha256:cf0e2455e9f2422fc772192ddf29661c76109460afea9d9c81ce16db02e5b2b4"
+url = "https://github.com/bencherdev/bencher/releases/download/v0.6.21/bencher-v0.6.21-linux-arm-64"
+url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/899498290"
 provenance = "github-attestations"
 
 [tools."github:bencherdev/bencher"."platforms.linux-arm64-musl"]
-checksum = "sha256:efce8fb6fa1629e29dcadf27499c0244b4a058182e497cd9695d2ee1b7ed6a89"
-url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-linux-arm-64"
-url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096392"
+checksum = "sha256:cf0e2455e9f2422fc772192ddf29661c76109460afea9d9c81ce16db02e5b2b4"
+url = "https://github.com/bencherdev/bencher/releases/download/v0.6.21/bencher-v0.6.21-linux-arm-64"
+url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/899498290"
 provenance = "github-attestations"
 
 [[tools."github:bencherdev/bencher"]]
-version = "0.6.17"
+version = "0.6.21"
 backend = "github:bencherdev/bencher"
-specifiers = ["0.6.17"]
+specifiers = ["0.6.21"]
 
 [tools."github:bencherdev/bencher".options]
 asset_pattern = "bencher-*-linux-x86-64"
 
 [tools."github:bencherdev/bencher"."platforms.linux-x64"]
-checksum = "sha256:79b259e569574c1674c8e2d693082fd3db491f39d43fcda8cc11db2ffbe51584"
-url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-linux-x86-64"
-url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096393"
+checksum = "sha256:7614198ec59570572f10025eaaccc3740c4cb04c5f07f127b654646b097653e3"
+url = "https://github.com/bencherdev/bencher/releases/download/v0.6.21/bencher-v0.6.21-linux-x86-64"
+url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/899498285"
 provenance = "github-attestations"
 
 [tools."github:bencherdev/bencher"."platforms.linux-x64-musl"]
-checksum = "sha256:79b259e569574c1674c8e2d693082fd3db491f39d43fcda8cc11db2ffbe51584"
-url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-linux-x86-64"
-url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096393"
+checksum = "sha256:7614198ec59570572f10025eaaccc3740c4cb04c5f07f127b654646b097653e3"
+url = "https://github.com/bencherdev/bencher/releases/download/v0.6.21/bencher-v0.6.21-linux-x86-64"
+url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/899498285"
 provenance = "github-attestations"
 
 [[tools."github:bencherdev/bencher"]]
-version = "0.6.17"
+version = "0.6.21"
 backend = "github:bencherdev/bencher"
-specifiers = ["0.6.17"]
+specifiers = ["0.6.21"]
 
 [tools."github:bencherdev/bencher".options]
 asset_pattern = "bencher-*-macos-arm-64"
 
 [tools."github:bencherdev/bencher"."platforms.macos-arm64"]
-checksum = "sha256:423311c24282f84121372c3749c699728565bdbf166e5f61bd03a09de2f575b3"
-url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-macos-arm-64"
-url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096373"
+checksum = "sha256:4b9a8415b21c08385bd3977d04567d0bc2a05d2dba2b7b34ec5c256eb9e79c14"
+url = "https://github.com/bencherdev/bencher/releases/download/v0.6.21/bencher-v0.6.21-macos-arm-64"
+url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/899498296"
 provenance = "github-attestations"
 
 [[tools."github:bencherdev/bencher"]]
-version = "0.6.17"
+version = "0.6.21"
 backend = "github:bencherdev/bencher"
-specifiers = ["0.6.17"]
+specifiers = ["0.6.21"]
 
 [tools."github:bencherdev/bencher".options]
 asset_pattern = "bencher-*-macos-x86-64"
 
 [tools."github:bencherdev/bencher"."platforms.macos-x64"]
-checksum = "sha256:17d5842287209c1df869a2da22dbbea4cb5d0ed4b16aabf9f4b3b6bf9bb79deb"
-url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-macos-x86-64"
-url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096386"
+checksum = "sha256:6325267f406ce53830db9affbcddad5cadba7aecf56b8a39dfcd200074ea8d22"
+url = "https://github.com/bencherdev/bencher/releases/download/v0.6.21/bencher-v0.6.21-macos-x86-64"
+url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/899498289"
 provenance = "github-attestations"
 
 [[tools."github:bencherdev/bencher"]]
-version = "0.6.17"
+version = "0.6.21"
 backend = "github:bencherdev/bencher"
-specifiers = ["0.6.17"]
+specifiers = ["0.6.21"]
 
 [tools."github:bencherdev/bencher".options]
 asset_pattern = "bencher-*-windows-arm-64.exe"
 
 [tools."github:bencherdev/bencher"."platforms.windows-arm64"]
-checksum = "sha256:940d2dafea123f3fe7c1ce35c213f375e214f65b1c2690825b9ea8d268aeb15f"
-url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-windows-arm-64.exe"
-url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096388"
+checksum = "sha256:80ee5e7cd22afd02ae520aee534ed340e5e2f779542916e4b8472a58ce89caec"
+url = "https://github.com/bencherdev/bencher/releases/download/v0.6.21/bencher-v0.6.21-windows-arm-64.exe"
+url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/899498298"
 provenance = "github-attestations"
 
 [[tools."github:bencherdev/bencher"]]
-version = "0.6.17"
+version = "0.6.21"
 backend = "github:bencherdev/bencher"
-specifiers = ["0.6.17"]
+specifiers = ["0.6.21"]
 
 [tools."github:bencherdev/bencher".options]
 asset_pattern = "bencher-*-windows-x86-64.exe"
 
 [tools."github:bencherdev/bencher"."platforms.windows-x64"]
-checksum = "sha256:070bb081d06dc0172c5ea8a6d29b3a92675e6a8201417c7e9d54e03446ab2222"
-url = "https://github.com/bencherdev/bencher/releases/download/v0.6.17/bencher-v0.6.17-windows-x86-64.exe"
-url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/746096390"
+checksum = "sha256:d0ad26b56f0fb266bc7ad09f6942867e4d49906a7d412b3192b8557a40494a05"
+url = "https://github.com/bencherdev/bencher/releases/download/v0.6.21/bencher-v0.6.21-windows-x86-64.exe"
+url_api = "https://api.github.com/repos/bencherdev/bencher/releases/assets/899498294"
 provenance = "github-attestations"
 
 [[tools."github:cargo-bins/cargo-binstall"]]
